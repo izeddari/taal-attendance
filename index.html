@@ -646,6 +646,7 @@ async function viewMessages(v){
   const res = await Promise.all(q);
   const anns = res[0].data||[], msgs = res[1].data||[];
   const nameById = isCo ? Object.fromEntries((res[2].data||[]).map(p=>[p.id,p.full_name||p.email])) : {};
+  const profiles = isCo ? (res[2].data||[]) : [];
   v.innerHTML="";
 
   // ---- Announcements ----
@@ -668,22 +669,32 @@ async function viewMessages(v){
 
   // ---- Messages ----
   if(isCo){
-    const mailCard=el(`<div class="card"><h2>Email all professors</h2>
-      <p class="muted small" style="margin:0 0 10px">Sends an email (as BCC) to every professor who has an account.</p>
+    const recips = profiles.filter(p=>p.email);
+    const mailCard=el(`<div class="card"><h2>Email professors</h2>
+      <p class="muted small" style="margin:0 0 10px">Tick who to email — it sends as BCC, so recipients don't see each other's addresses.</p>
+      <label>Recipients</label>
+      <div style="margin:4px 0 6px"><label class="small"><input type="checkbox" id="mailAll" style="width:auto;margin-right:8px">Select all</label></div>
+      <div id="mailList" style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px"></div>
       <label>Subject</label><input id="mailSubj">
       <label>Message</label><textarea id="mailBody" style="width:100%;min-height:120px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit"></textarea>
       <div id="mailMsg" style="margin-top:8px"></div>
-      <div style="margin-top:12px"><button id="mailSend">Send to all professors</button></div></div>`);
+      <div style="margin-top:12px"><button id="mailSend">Send email</button></div></div>`);
     v.appendChild(mailCard);
+    const mlst=$("#mailList");
+    if(!recips.length) mlst.innerHTML=`<div class="muted small">No professors with accounts yet.</div>`;
+    recips.forEach(p=>mlst.appendChild(el(`<label style="display:block;padding:3px 0"><input type="checkbox" class="mrcp" value="${p.id}" style="width:auto;margin-right:8px">${esc(p.full_name||p.email)} <span class="muted small">${esc(p.email)}</span></label>`)));
+    $("#mailAll").onchange=e=>mlst.querySelectorAll(".mrcp").forEach(c=>c.checked=e.target.checked);
     $("#mailSend").onclick=async()=>{
+      const ids=[...mlst.querySelectorAll(".mrcp:checked")].map(c=>c.value);
       const subject=$("#mailSubj").value.trim(), bodytext=$("#mailBody").value.trim();
+      if(!ids.length){ $("#mailMsg").innerHTML=`<div class="err">Select at least one recipient.</div>`; return; }
       if(!subject||!bodytext){ $("#mailMsg").innerHTML=`<div class="err">Subject and message are required.</div>`; return; }
       $("#mailSend").disabled=true; $("#mailMsg").innerHTML=`<div class="muted small">Sending…</div>`;
-      const { data, error } = await sb.functions.invoke("email-professors",{ body:{ subject, body:bodytext } });
+      const { data, error } = await sb.functions.invoke("email-professors",{ body:{ subject, body:bodytext, ids } });
       $("#mailSend").disabled=false;
       if(error || (data && data.ok===false)){ $("#mailMsg").innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||"Send failed")}</div>`; return; }
-      $("#mailMsg").innerHTML=`<div class="ok">Sent to ${(data&&data.sent)||"all"} professor(s).</div>`;
-      $("#mailSubj").value=""; $("#mailBody").value="";
+      $("#mailMsg").innerHTML=`<div class="ok">Sent to ${(data&&data.sent)||ids.length} professor(s).</div>`;
+      $("#mailSubj").value=""; $("#mailBody").value=""; mlst.querySelectorAll(".mrcp").forEach(c=>c.checked=false); $("#mailAll").checked=false;
     };
     const inbox=el(`<div class="card"><h2>Messages from professors</h2><div id="mList"></div></div>`);
     v.appendChild(inbox);
