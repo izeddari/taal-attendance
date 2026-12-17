@@ -668,6 +668,23 @@ async function viewMessages(v){
 
   // ---- Messages ----
   if(isCo){
+    const mailCard=el(`<div class="card"><h2>Email all professors</h2>
+      <p class="muted small" style="margin:0 0 10px">Sends an email (as BCC) to every professor who has an account.</p>
+      <label>Subject</label><input id="mailSubj">
+      <label>Message</label><textarea id="mailBody" style="width:100%;min-height:120px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit"></textarea>
+      <div id="mailMsg" style="margin-top:8px"></div>
+      <div style="margin-top:12px"><button id="mailSend">Send to all professors</button></div></div>`);
+    v.appendChild(mailCard);
+    $("#mailSend").onclick=async()=>{
+      const subject=$("#mailSubj").value.trim(), bodytext=$("#mailBody").value.trim();
+      if(!subject||!bodytext){ $("#mailMsg").innerHTML=`<div class="err">Subject and message are required.</div>`; return; }
+      $("#mailSend").disabled=true; $("#mailMsg").innerHTML=`<div class="muted small">Sending…</div>`;
+      const { data, error } = await sb.functions.invoke("email-professors",{ body:{ subject, body:bodytext } });
+      $("#mailSend").disabled=false;
+      if(error || (data && data.ok===false)){ $("#mailMsg").innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||"Send failed")}</div>`; return; }
+      $("#mailMsg").innerHTML=`<div class="ok">Sent to ${(data&&data.sent)||"all"} professor(s).</div>`;
+      $("#mailSubj").value=""; $("#mailBody").value="";
+    };
     const inbox=el(`<div class="card"><h2>Messages from professors</h2><div id="mList"></div></div>`);
     v.appendChild(inbox);
     const ml=inbox.querySelector("#mList");
