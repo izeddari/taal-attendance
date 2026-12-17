@@ -344,7 +344,7 @@ async function openRoster(session, moduleId){
     </div>
     <input id="topicEdit" class="sm" placeholder="Topic (optional)" value="${esc(session.topic||'')}" style="margin-bottom:10px;max-width:360px">
     <div id="rosterErr"></div>
-    <table><thead><tr><th>Student</th><th>Status</th><th>Justified</th></tr></thead><tbody id="rbody"></tbody></table>
+    <table><thead><tr><th>Student</th><th>Status</th>${ME.role==="coordinator"?"<th>Justified</th>":""}</tr></thead><tbody id="rbody"></tbody></table>
     <div class="toolbar" style="margin-top:14px">
       <button class="sm ghost" id="allPresent">Mark all present</button>
       <button class="right" id="save">Save attendance</button>
@@ -362,9 +362,10 @@ async function openRoster(session, moduleId){
   const topicEl=$("#topicEdit");
   topicEl.onchange=async()=>{ await sb.from("sessions").update({topic:topicEl.value.trim()||null}).eq("id",session.id); };
   const state = {};
-  const statuses=["present","absent","late","excused"];
+  const isCo = ME.role==="coordinator";
+  const statuses=["present","absent","late"];
   const body=$("#rbody");
-  if(!students.length) body.appendChild(el(`<tr><td colspan="3"><div class="empty">No ${yg} students yet. Add them in the Students tab, or add a repeater below.</div></td></tr>`));
+  if(!students.length) body.appendChild(el(`<tr><td colspan="${isCo?3:2}"><div class="empty">No ${yg} students yet. Add them in the Students tab, or add a repeater below.</div></td></tr>`));
   students.forEach(st=>{
     const cur = byStu[st.id] || {status:"present",justified:false};
     state[st.id]={status:cur.status, justified:cur.justified};
@@ -372,14 +373,14 @@ async function openRoster(session, moduleId){
     const tr=el(`<tr data-id="${st.id}">
       <td>${esc(st.full_name)}${st.student_code?` <span class="muted small">${esc(st.student_code)}</span>`:""}${st.extra?` <span class="pill late">repeater</span>`:""}</td>
       <td><div class="seg">${seg}</div></td>
-      <td><input type="checkbox" class="just" style="width:auto" ${cur.justified?"checked":""}></td>
+      ${isCo?`<td><input type="checkbox" class="just" style="width:auto" ${cur.justified?"checked":""}></td>`:""}
     </tr>`);
     tr.querySelectorAll(".status").forEach(b=>b.onclick=()=>{
       state[st.id].status=b.dataset.s;
       tr.querySelectorAll(".status").forEach(x=>x.className=`status ${x.dataset.s}`);
       b.className=`status ${b.dataset.s} on ${b.dataset.s}`;
     });
-    tr.querySelector(".just").onchange=e=>state[st.id].justified=e.target.checked;
+    const jc=tr.querySelector(".just"); if(jc) jc.onchange=e=>state[st.id].justified=e.target.checked;
     if(st.extra){
       const rm=el(`<button class="sm danger" style="margin-left:6px;padding:2px 7px" title="Remove from this module">×</button>`);
       rm.onclick=async()=>{ if(!confirm("Remove "+st.full_name+" from this module?"))return; await sb.from("enrollments").delete().eq("module_id",moduleId).eq("student_id",st.id).eq("academic_year",sessAY); openRoster(session,moduleId); };
@@ -400,7 +401,9 @@ async function openRoster(session, moduleId){
   $("#allPresent").onclick=()=>{ openRoster(session,moduleId); }; // simplest: reload defaults to present
   $("#save").onclick=async()=>{
     $("#save").disabled=true;
-    const rows=students.map(st=>({session_id:session.id, student_id:st.id, status:state[st.id].status, justified:state[st.id].justified}));
+    const rows=students.map(st=> isCo
+      ? ({session_id:session.id, student_id:st.id, status:state[st.id].status, justified:state[st.id].justified})
+      : ({session_id:session.id, student_id:st.id, status:state[st.id].status}));
     const { error } = await sb.from("attendance").upsert(rows,{onConflict:"session_id,student_id"});
     $("#save").disabled=false;
     $("#rosterErr").innerHTML = error ? `<div class="err">${esc(error.message)}</div>` : `<div class="ok">Saved ✓</div>`;
