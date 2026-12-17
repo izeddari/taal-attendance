@@ -215,8 +215,8 @@ function renderApp(){
     </div>`));
   $("#out").onclick = logout;
   const tabs = isCo
-    ? [["mark","Mark attendance"],["dash","Dashboard"],["students","Students"],["modules","Modules"],["staff","Professors"]]
-    : [["mark","Mark attendance"]];
+    ? [["mark","Mark attendance"],["dash","Dashboard"],["students","Students"],["modules","Modules"],["staff","Professors"],["messages","Messages"]]
+    : [["mark","Mark attendance"],["messages","Messages"]];
   const tbar=$("#tabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>go(k,b); tbar.appendChild(b); });
   renderAYBar();
@@ -239,7 +239,7 @@ function go(key, btn){
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#tabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#view"); v.innerHTML=`<div class="empty">Loading…</div>`;
-  ({ mark:viewMark, dash:viewDash, students:viewStudents, modules:viewModules, staff:viewStaff }[key])(v);
+  ({ mark:viewMark, dash:viewDash, students:viewStudents, modules:viewModules, staff:viewStaff, messages:viewMessages }[key])(v);
 }
 
 /* =================== MARK ATTENDANCE =================== */
@@ -631,6 +631,68 @@ async function viewStaff(v){
     b.appendChild(tr);
   });
   if(!staff.length) b.appendChild(el(`<tr><td colspan="3"><div class="empty">No one has signed in yet.</div></td></tr>`));
+}
+
+/* ====================== MESSAGES ====================== */
+function fmt(ts){ try{ return new Date(ts).toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"}); }catch(e){ return ts; } }
+const taStyle = "flex:1;min-width:200px;min-height:60px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit";
+async function viewMessages(v){
+  const isCo = ME.role==="coordinator";
+  const q = [
+    sb.from("announcements").select("*").order("created_at",{ascending:false}),
+    sb.from("messages").select("*").order("created_at",{ascending:false})
+  ];
+  if(isCo) q.push(sb.from("profiles").select("id,full_name,email"));
+  const res = await Promise.all(q);
+  const anns = res[0].data||[], msgs = res[1].data||[];
+  const nameById = isCo ? Object.fromEntries((res[2].data||[]).map(p=>[p.id,p.full_name||p.email])) : {};
+  v.innerHTML="";
+
+  // ---- Announcements ----
+  const annCard = el(`<div class="card"><h2>Announcements</h2><div id="annArea"></div><div id="annList" style="margin-top:12px"></div></div>`);
+  v.appendChild(annCard);
+  if(isCo){
+    $("#annArea").appendChild(el(`<div class="row">
+      <textarea id="annBody" placeholder="Post a notice to all professors…" style="${taStyle}"></textarea>
+      <button class="sm" id="annPost">Post</button></div>`));
+    $("#annPost").onclick=async()=>{ const body=$("#annBody").value.trim(); if(!body)return;
+      const { error }=await sb.from("announcements").insert({body, created_by:ME.id}); if(error)return alert(error.message); viewMessages(v); };
+  }
+  const al=$("#annList");
+  if(!anns.length) al.appendChild(el(`<div class="empty">No announcements yet.</div>`));
+  anns.forEach(a=>{
+    const row=el(`<div style="border-top:1px solid var(--line);padding:10px 0"><div>${esc(a.body).replace(/\n/g,"<br>")}</div><div class="muted small" style="margin-top:4px">${fmt(a.created_at)}</div></div>`);
+    if(isCo){ const d=el(`<button class="sm danger" style="margin-top:6px">Delete</button>`); d.onclick=async()=>{ if(!confirm("Delete this announcement?"))return; await sb.from("announcements").delete().eq("id",a.id); viewMessages(v); }; row.appendChild(d); }
+    al.appendChild(row);
+  });
+
+  // ---- Messages ----
+  if(isCo){
+    const inbox=el(`<div class="card"><h2>Messages from professors</h2><div id="mList"></div></div>`);
+    v.appendChild(inbox);
+    const ml=inbox.querySelector("#mList");
+    if(!msgs.length) ml.appendChild(el(`<div class="empty">No messages.</div>`));
+    const section=(list,label)=>{ if(!list.length)return; ml.appendChild(el(`<h3>${label}</h3>`));
+      list.forEach(m=>{ const row=el(`<div style="border-top:1px solid var(--line);padding:10px 0">
+          <div><strong>${esc(nameById[m.sender_id]||"Unknown")}</strong> <span class="muted small">${fmt(m.created_at)}</span></div>
+          <div style="margin-top:3px">${esc(m.body).replace(/\n/g,"<br>")}</div></div>`);
+        if(!m.resolved){ const b=el(`<button class="sm ghost" style="margin-top:6px">Mark resolved</button>`); b.onclick=async()=>{ await sb.from("messages").update({resolved:true}).eq("id",m.id); viewMessages(v); }; row.appendChild(b); }
+        else { const d=el(`<button class="sm danger" style="margin-top:6px">Delete</button>`); d.onclick=async()=>{ await sb.from("messages").delete().eq("id",m.id); viewMessages(v); }; row.appendChild(d); }
+        ml.appendChild(row); }); };
+    section(msgs.filter(m=>!m.resolved),"New");
+    section(msgs.filter(m=>m.resolved),"Resolved");
+  } else {
+    const box=el(`<div class="card"><h2>Message the coordinator</h2>
+      <div class="row"><textarea id="msgBody" placeholder="e.g. please add a repeater to my module, or report an issue…" style="${taStyle}"></textarea>
+      <button class="sm" id="msgSend">Send</button></div>
+      <div id="myMsgs" style="margin-top:12px"></div></div>`);
+    v.appendChild(box);
+    $("#msgSend").onclick=async()=>{ const body=$("#msgBody").value.trim(); if(!body)return;
+      const { error }=await sb.from("messages").insert({body, sender_id:ME.id}); if(error)return alert(error.message); viewMessages(v); };
+    const mm=$("#myMsgs");
+    if(!msgs.length) mm.appendChild(el(`<div class="empty">You haven't sent any messages yet.</div>`));
+    msgs.forEach(m=>mm.appendChild(el(`<div style="border-top:1px solid var(--line);padding:10px 0"><div>${esc(m.body).replace(/\n/g,"<br>")}</div><div class="muted small" style="margin-top:4px">${fmt(m.created_at)} · ${m.resolved?"resolved":"sent"}</div></div>`)));
+  }
 }
 
 if("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catch(()=>{}); }
