@@ -350,7 +350,12 @@ async function openRoster(session, moduleId){
       <strong>${esc(mod.name)} · ${esc(session.session_date)}</strong>
       <span class="right muted small">${yg} · ${esc(sessAY)} · ${students.length} students</span>
     </div>
-    <input id="topicEdit" class="sm" placeholder="Topic (optional)" value="${esc(session.topic||'')}" style="margin-bottom:10px;max-width:360px">
+    <label>Session type</label>
+    <select id="topicEdit" class="sm" style="margin-bottom:10px;max-width:240px">
+      <option>Regular session</option>
+      <option>Make-up class</option>
+      <option>Evaluation</option>
+    </select>
     <div id="rosterErr"></div>
     <table><thead><tr><th>Student</th><th>Status</th>${ME.role==="coordinator"?"<th>Justified</th>":""}</tr></thead><tbody id="rbody"></tbody></table>
     <div class="toolbar" style="margin-top:14px">
@@ -369,7 +374,9 @@ async function openRoster(session, moduleId){
   v.appendChild(card);
   $("#back").onclick=()=>go("mark");
   const topicEl=$("#topicEdit");
-  topicEl.onchange=async()=>{ await sb.from("sessions").update({topic:topicEl.value.trim()||null}).eq("id",session.id); };
+  const STYPES=["Regular session","Make-up class","Evaluation"];
+  topicEl.value = (session.topic && STYPES.includes(session.topic)) ? session.topic : "Regular session";
+  topicEl.onchange=async()=>{ await sb.from("sessions").update({topic:topicEl.value}).eq("id",session.id); };
   const state = {};
   const isCo = ME.role==="coordinator";
   const statuses=["present","absent","late"];
