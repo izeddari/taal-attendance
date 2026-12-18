@@ -645,11 +645,12 @@ async function viewMessages(v){
     sb.from("announcements").select("*").order("created_at",{ascending:false}),
     sb.from("messages").select("*").order("created_at",{ascending:false})
   ];
-  if(isCo) q.push(sb.from("profiles").select("id,full_name,email"));
+  if(isCo){ q.push(sb.from("profiles").select("id,full_name,email")); q.push(sb.from("students").select("id,full_name,year_group,email").eq("academic_year",AY).not("email","is",null).order("full_name")); }
   const res = await Promise.all(q);
   const anns = res[0].data||[], msgs = res[1].data||[];
   const nameById = isCo ? Object.fromEntries((res[2].data||[]).map(p=>[p.id,p.full_name||p.email])) : {};
   const profiles = isCo ? (res[2].data||[]) : [];
+  const students = isCo ? (res[3].data||[]) : [];
   v.innerHTML="";
 
   // ---- Announcements ----
@@ -701,30 +702,44 @@ async function viewMessages(v){
     };
 
     const stuCard=el(`<div class="card"><h2>Email students</h2>
-      <p class="muted small" style="margin:0 0 10px">Sends an individual email to the chosen group (academic year ${esc(AY)}). Plain text is safest.</p>
+      <p class="muted small" style="margin:0 0 10px">Sends an individual email to the chosen recipients (academic year ${esc(AY)}). Plain text is safest.</p>
       <label>Send to</label>
       <select id="stuScope">
         <option value="Year 1">All Year 1</option>
         <option value="Year 2">All Year 2</option>
         <option value="all">All students</option>
         <option value="atrisk">At-risk (unjustified ≥ ${RISK_THRESHOLD})</option>
+        <option value="pick">Choose specific students…</option>
       </select>
+      <div id="stuPick" style="display:none;margin-top:8px">
+        <input id="stuSearch" placeholder="Search students by name or email…">
+        <div id="stuList" style="max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px;margin-top:6px"></div>
+      </div>
       <label>Subject</label><input id="stuSubj">
       <label>Message</label><textarea id="stuBody" style="width:100%;min-height:120px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit"></textarea>
       <div id="stuMsg" style="margin-top:8px"></div>
       <div style="margin-top:12px"><button id="stuSend">Send to students</button></div></div>`);
     v.appendChild(stuCard);
-    const scopeLabel={"Year 1":"all Year 1","Year 2":"all Year 2","all":"all","atrisk":"at-risk"};
+    const slist=$("#stuList");
+    if(!students.length) slist.innerHTML=`<div class="muted small">No students with an email in ${esc(AY)}.</div>`;
+    students.forEach(s=>slist.appendChild(el(`<label class="srow" style="display:block;padding:3px 0"><input type="checkbox" class="srcp" value="${s.id}" style="width:auto;margin-right:8px">${esc(s.full_name)} <span class="muted small">${esc(s.year_group)} · ${esc(s.email)}</span></label>`)));
+    $("#stuScope").onchange=()=>{ $("#stuPick").style.display = $("#stuScope").value==="pick" ? "block" : "none"; };
+    $("#stuSearch").oninput=e=>{ const qq=e.target.value.toLowerCase(); slist.querySelectorAll(".srow").forEach(r=>{ r.style.display = r.textContent.toLowerCase().includes(qq) ? "block" : "none"; }); };
+    const scopeLabel={"Year 1":"all Year 1","Year 2":"all Year 2","all":"all","atrisk":"at-risk","pick":"the selected"};
     $("#stuSend").onclick=async()=>{
       const scope=$("#stuScope").value, subject=$("#stuSubj").value.trim(), bodytext=$("#stuBody").value.trim();
       if(!subject||!bodytext){ $("#stuMsg").innerHTML=`<div class="err">Subject and message are required.</div>`; return; }
+      let ids=null;
+      if(scope==="pick"){ ids=[...slist.querySelectorAll(".srcp:checked")].map(c=>c.value); if(!ids.length){ $("#stuMsg").innerHTML=`<div class="err">Select at least one student.</div>`; return; } }
       if(!confirm("Send this email to "+scopeLabel[scope]+" students?")) return;
       $("#stuSend").disabled=true; $("#stuMsg").innerHTML=`<div class="muted small">Sending…</div>`;
-      const { data, error } = await sb.functions.invoke("email-students",{ body:{ subject, body:bodytext, scope, academicYear:AY, threshold:RISK_THRESHOLD } });
+      const payload={ subject, body:bodytext, scope, academicYear:AY, threshold:RISK_THRESHOLD };
+      if(ids) payload.ids=ids;
+      const { data, error } = await sb.functions.invoke("email-students",{ body:payload });
       $("#stuSend").disabled=false;
       if(error || (data && data.ok===false)){ $("#stuMsg").innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||"Send failed")}</div>`; return; }
       $("#stuMsg").innerHTML=`<div class="ok">Sent to ${(data&&data.sent)||0} student(s).</div>`;
-      $("#stuSubj").value=""; $("#stuBody").value="";
+      $("#stuSubj").value=""; $("#stuBody").value=""; slist.querySelectorAll(".srcp").forEach(c=>c.checked=false);
     };
 
     const inbox=el(`<div class="card"><h2>Messages from professors</h2><div id="mList"></div></div>`);
