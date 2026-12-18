@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Attendance — Theoretical & Applied Linguistics</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#12306b">
@@ -20,7 +20,7 @@
   }
   *{box-sizing:border-box}
   body{margin:0;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-  header{background:var(--brand);color:#fff;padding:10px 16px;display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;position:sticky;top:0;z-index:10;border-bottom:3px solid var(--gold)}
+  header{background:var(--brand);color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) 10px calc(16px + env(safe-area-inset-left,0px));display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;position:sticky;top:0;z-index:10;border-bottom:3px solid var(--gold)}
   .hbrand{display:flex;align-items:center;gap:12px;flex:1 1 auto;min-width:0}
   .hctrl{display:flex;align-items:center;gap:10px}
   header h1{font-size:16px;margin:0;font-weight:600;line-height:1.2}
