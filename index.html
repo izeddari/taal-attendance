@@ -487,32 +487,33 @@ async function viewStudents(v){
     <h2>Students — ${esc(AY)}</h2>
     <p class="muted small" style="margin:0 0 10px">Students added or imported here are enrolled in <b>${esc(AY)}</b>. Change the academic year at the top to manage a different year's roster.</p>
     <div class="row">
-      <input id="sName" placeholder="Full name" style="flex:2;min-width:160px">
-      <input id="sCode" placeholder="Code (optional)" style="flex:1;min-width:110px">
-      <select id="sYear" style="flex:1;min-width:120px"><option>Year 1</option><option>Year 2</option></select>
+      <input id="sName" placeholder="Full name" style="flex:2;min-width:150px">
+      <input id="sCode" placeholder="Code" style="flex:1;min-width:90px">
+      <select id="sYear" style="flex:1;min-width:110px"><option>Year 1</option><option>Year 2</option></select>
+      <input id="sEmail" placeholder="Email (optional)" style="flex:2;min-width:150px">
       <button class="sm" id="sAdd">Add</button>
     </div>
     <div class="row" style="margin-top:8px">
       <button class="sm ghost" id="sImport">⬆ Import CSV</button>
       <button class="sm ghost" id="sTmpl">Download template</button>
       <input id="sFile" type="file" accept=".csv,text/csv" style="display:none">
-      <span class="muted small">Columns: full_name, student_code, year_group</span>
+      <span class="muted small">Columns: full_name, student_code, year_group, email</span>
     </div>
     <div id="sErr"></div>
-    <table style="margin-top:14px"><thead><tr><th>Name</th><th>Code</th><th>Year</th><th></th></tr></thead><tbody id="sBody"></tbody></table>
+    <table style="margin-top:14px"><thead><tr><th>Name</th><th>Code</th><th>Year</th><th>Email</th><th></th></tr></thead><tbody id="sBody"></tbody></table>
   </div>`));
-  const draw=(list)=>{ const b=$("#sBody"); b.innerHTML=""; if(!list.length){b.appendChild(el(`<tr><td colspan="4"><div class="empty">No students yet.</div></td></tr>`));return;}
-    list.forEach(st=>{ const tr=el(`<tr><td>${esc(st.full_name)}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td></td></tr>`);
+  const draw=(list)=>{ const b=$("#sBody"); b.innerHTML=""; if(!list.length){b.appendChild(el(`<tr><td colspan="5"><div class="empty">No students yet.</div></td></tr>`));return;}
+    list.forEach(st=>{ const tr=el(`<tr><td>${esc(st.full_name)}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
       const d=el(`<button class="sm danger">Delete</button>`); d.onclick=async()=>{ if(!confirm("Delete "+st.full_name+"?"))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
       tr.lastChild.appendChild(d); b.appendChild(tr); }); };
   draw(students);
   $("#sAdd").onclick=async()=>{
     const full_name=$("#sName").value.trim(); if(!full_name){ $("#sErr").innerHTML=`<div class="err">Name required.</div>`; return; }
-    const { error }=await sb.from("students").insert({full_name, student_code:$("#sCode").value.trim()||null, year_group:$("#sYear").value, academic_year:AY});
+    const { error }=await sb.from("students").insert({full_name, student_code:$("#sCode").value.trim()||null, year_group:$("#sYear").value, email:$("#sEmail").value.trim()||null, academic_year:AY});
     if(error){ $("#sErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     viewStudents(v);
   };
-  $("#sTmpl").onclick=()=>dl("students_template.csv","full_name,student_code,year_group\nSara El Amrani,2024001,Year 1\nImane Tazi,2023015,Year 2\n");
+  $("#sTmpl").onclick=()=>dl("students_template.csv","full_name,student_code,year_group,email\nSara El Amrani,2024001,Year 1,sara@example.com\nImane Tazi,2023015,Year 2,imane@example.com\n");
   $("#sImport").onclick=()=>$("#sFile").click();
   $("#sFile").onchange=e=>{ if(e.target.files && e.target.files[0]) importStudents(e.target.files[0], v); e.target.value=""; };
 }
@@ -544,7 +545,8 @@ async function importStudents(file, v){
   const ni=find(["full_name","full name","name","nom","prénom","prenom","student","étudiant","etudiant"]);
   const ci=find(["student_code","code","matricule","cne","apog","student id","numéro","numero"]);
   const yi=find(["year_group","year","année","annee","niveau","group","cohort"]);
-  const hasHeader = ni>=0 || ci>=0 || yi>=0;
+  const ei=find(["personal email","email","e-mail","courriel"]);
+  const hasHeader = ni>=0 || ci>=0 || yi>=0 || ei>=0;
   const nameCol = ni>=0 ? ni : 0;
   const out=[]; let skipped=0;
   for(let r=hasHeader?1:0; r<rows.length; r++){
@@ -553,7 +555,8 @@ async function importStudents(file, v){
     if(!name){ skipped++; continue; }
     const yraw = yi>=0 ? String(cols[yi]||"") : "";
     const yg = /2/.test(yraw) ? "Year 2" : "Year 1";
-    out.push({ full_name:name, student_code: ci>=0 ? ((cols[ci]||"").trim()||null) : null, year_group:yg, academic_year:AY });
+    const email = ei>=0 ? ((cols[ei]||"").trim()||null) : null;
+    out.push({ full_name:name, student_code: ci>=0 ? ((cols[ci]||"").trim()||null) : null, year_group:yg, email, academic_year:AY });
   }
   if(!out.length){ se.innerHTML=`<div class="err">No student rows found. Make sure the first row has headers like <b>full_name, student_code, year_group</b>.</div>`; return; }
   const { error } = await sb.from("students").insert(out);
@@ -696,6 +699,34 @@ async function viewMessages(v){
       $("#mailMsg").innerHTML=`<div class="ok">Sent to ${(data&&data.sent)||ids.length} professor(s).</div>`;
       $("#mailSubj").value=""; $("#mailBody").value=""; mlst.querySelectorAll(".mrcp").forEach(c=>c.checked=false); $("#mailAll").checked=false;
     };
+
+    const stuCard=el(`<div class="card"><h2>Email students</h2>
+      <p class="muted small" style="margin:0 0 10px">Sends an individual email to the chosen group (academic year ${esc(AY)}). Plain text is safest.</p>
+      <label>Send to</label>
+      <select id="stuScope">
+        <option value="Year 1">All Year 1</option>
+        <option value="Year 2">All Year 2</option>
+        <option value="all">All students</option>
+        <option value="atrisk">At-risk (unjustified ≥ ${RISK_THRESHOLD})</option>
+      </select>
+      <label>Subject</label><input id="stuSubj">
+      <label>Message</label><textarea id="stuBody" style="width:100%;min-height:120px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit"></textarea>
+      <div id="stuMsg" style="margin-top:8px"></div>
+      <div style="margin-top:12px"><button id="stuSend">Send to students</button></div></div>`);
+    v.appendChild(stuCard);
+    const scopeLabel={"Year 1":"all Year 1","Year 2":"all Year 2","all":"all","atrisk":"at-risk"};
+    $("#stuSend").onclick=async()=>{
+      const scope=$("#stuScope").value, subject=$("#stuSubj").value.trim(), bodytext=$("#stuBody").value.trim();
+      if(!subject||!bodytext){ $("#stuMsg").innerHTML=`<div class="err">Subject and message are required.</div>`; return; }
+      if(!confirm("Send this email to "+scopeLabel[scope]+" students?")) return;
+      $("#stuSend").disabled=true; $("#stuMsg").innerHTML=`<div class="muted small">Sending…</div>`;
+      const { data, error } = await sb.functions.invoke("email-students",{ body:{ subject, body:bodytext, scope, academicYear:AY, threshold:RISK_THRESHOLD } });
+      $("#stuSend").disabled=false;
+      if(error || (data && data.ok===false)){ $("#stuMsg").innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||"Send failed")}</div>`; return; }
+      $("#stuMsg").innerHTML=`<div class="ok">Sent to ${(data&&data.sent)||0} student(s).</div>`;
+      $("#stuSubj").value=""; $("#stuBody").value="";
+    };
+
     const inbox=el(`<div class="card"><h2>Messages from professors</h2><div id="mList"></div></div>`);
     v.appendChild(inbox);
     const ml=inbox.querySelector("#mList");
