@@ -20,11 +20,14 @@
   }
   *{box-sizing:border-box}
   body{margin:0;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-  header{background:var(--brand);color:#fff;padding:10px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:10;border-bottom:3px solid var(--gold)}
+  header{background:var(--brand);color:#fff;padding:10px 16px;display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;position:sticky;top:0;z-index:10;border-bottom:3px solid var(--gold)}
+  .hbrand{display:flex;align-items:center;gap:12px;flex:1 1 auto;min-width:0}
+  .hctrl{display:flex;align-items:center;gap:10px}
   header h1{font-size:16px;margin:0;font-weight:600;line-height:1.2}
   header .subttl{font-size:11px;opacity:.85;margin-top:1px}
   .brandlogo{height:36px;background:#fff;border-radius:6px;padding:3px;flex:none;object-fit:contain}
-  header .who{font-size:12.5px;opacity:.9;text-align:right}
+  header .who{font-size:12.5px;opacity:.9}
+  @media(max-width:560px){ header h1{font-size:15px} header .subttl{font-size:10.5px} .hctrl{flex:1 1 100%;justify-content:space-between} }
   .wrap{max-width:960px;margin:0 auto;padding:16px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px;margin-bottom:16px}
   h2{font-size:19px;margin:0 0 14px}
@@ -57,7 +60,7 @@
   .pill.excused{background:#eef0f3;color:var(--slate)}
   .pill.risk{background:#fbe6e6;color:var(--red)}
   .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-  .seg button{background:#fff;color:var(--muted);border-radius:0;padding:7px 10px;font-size:12.5px;font-weight:600;border-right:1px solid var(--line)}
+  .seg button{background:#fff;color:var(--muted);border-radius:0;padding:7px 0;min-width:42px;text-align:center;font-size:13.5px;font-weight:700;border-right:1px solid var(--line)}
   .seg button:last-child{border-right:none}
   .seg button.on.present{background:var(--green);color:#fff}
   .seg button.on.absent{background:var(--red);color:#fff}
@@ -100,6 +103,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = s => document.querySelector(s);
 const el = (h)=>{const t=document.createElement("template");t.innerHTML=h.trim();return t.content.firstChild;};
 const esc = s => (s==null?"":String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const titleCase = s => String(s||"").toLowerCase().replace(/\p{L}+/gu, w=>w[0].toUpperCase()+w.slice(1));
 let ME = null;            // profile {id,email,full_name,role}
 let CACHE = {};           // small in-memory cache
 let AY = "2026-2027";     // current academic year (from settings)
@@ -199,13 +203,17 @@ function renderApp(){
   $("#app").appendChild(el(`
     <div>
       <header>
-        <img class="brandlogo" src="https://flshr-um5.ac.ma/sites/default/files/Logo01.png" alt="FLSH" onerror="this.style.display='none'">
-        <div style="flex:1;min-width:0">
-          <h1>Theoretical &amp; Applied Linguistics</h1>
-          <div class="subttl">Master attendance · English Dept · FLSH, Université Mohammed V – Rabat</div>
+        <div class="hbrand">
+          <img class="brandlogo" src="https://flshr-um5.ac.ma/sites/default/files/Logo01.png" alt="FLSH" onerror="this.style.display='none'">
+          <div style="min-width:0">
+            <h1>Theoretical &amp; Applied Linguistics</h1>
+            <div class="subttl">Master attendance · English Dept · FLSH, Université Mohammed V – Rabat</div>
+          </div>
         </div>
-        <span class="who">${esc(ME.full_name||ME.email)} · ${isCo?"Coordinator":"Teacher"}</span>
-        <button class="sm ghost" id="out">Sign out</button>
+        <div class="hctrl">
+          <span class="who">${esc(ME.full_name||ME.email)} · ${isCo?"Coordinator":"Teacher"}</span>
+          <button class="sm ghost" id="out">Sign out</button>
+        </div>
       </header>
       <div class="wrap">
         <div id="aybar" class="toolbar" style="margin-bottom:6px"></div>
@@ -369,9 +377,9 @@ async function openRoster(session, moduleId){
   students.forEach(st=>{
     const cur = byStu[st.id] || {status:"present",justified:false};
     state[st.id]={status:cur.status, justified:cur.justified};
-    const seg = statuses.map(s=>`<button class="status ${s} ${cur.status===s?'on '+s:''}" data-s="${s}">${s[0].toUpperCase()+s.slice(1)}</button>`).join("");
+    const seg = statuses.map(s=>`<button class="status ${s} ${cur.status===s?'on '+s:''}" data-s="${s}" title="${s[0].toUpperCase()+s.slice(1)}">${s[0].toUpperCase()}</button>`).join("");
     const tr=el(`<tr data-id="${st.id}">
-      <td>${esc(st.full_name)}${st.student_code?` <span class="muted small">${esc(st.student_code)}</span>`:""}${st.extra?` <span class="pill late">repeater</span>`:""}</td>
+      <td>${esc(titleCase(st.full_name))}${st.student_code?` <span class="muted small">${esc(st.student_code)}</span>`:""}${st.extra?` <span class="pill late">repeater</span>`:""}</td>
       <td><div class="seg">${seg}</div></td>
       ${isCo?`<td><input type="checkbox" class="just" style="width:auto" ${cur.justified?"checked":""}></td>`:""}
     </tr>`);
@@ -461,12 +469,12 @@ function renderDash(body, students, modules, sessions, att, selAY){
   if(atRisk.length){
     body.appendChild(el(`<h3>At-risk (≥ ${RISK_THRESHOLD} unjustified in a semester)</h3>`));
     const t=el(`<table><thead><tr><th>Student</th><th>Year</th><th>S1</th><th>S2</th><th>S3</th></tr></thead><tbody></tbody></table>`);
-    atRisk.forEach(r=>t.querySelector("tbody").appendChild(el(`<tr><td>${esc(r.st.full_name)} <span class="pill risk">at risk</span></td><td class="muted">${esc(r.st.year_group)}</td><td>${cell(r.per[0])}</td><td>${cell(r.per[1])}</td><td>${cell(r.per[2])}</td></tr>`)));
+    atRisk.forEach(r=>t.querySelector("tbody").appendChild(el(`<tr><td>${esc(titleCase(r.st.full_name))} <span class="pill risk">at risk</span></td><td class="muted">${esc(r.st.year_group)}</td><td>${cell(r.per[0])}</td><td>${cell(r.per[1])}</td><td>${cell(r.per[2])}</td></tr>`)));
     body.appendChild(t);
   }
   body.appendChild(el(`<h3>All students — unjustified absences by semester</h3>`));
   const tbl=el(`<table><thead><tr><th>Student</th><th>Year</th><th>S1</th><th>S2</th><th>S3</th><th>Total</th></tr></thead><tbody></tbody></table>`);
-  rows.forEach(r=>tbl.querySelector("tbody").appendChild(el(`<tr><td>${esc(r.st.full_name)}</td><td class="muted">${esc(r.st.year_group)}</td><td>${cell(r.per[0])}</td><td>${cell(r.per[1])}</td><td>${cell(r.per[2])}</td><td class="count">${r.total}</td></tr>`)));
+  rows.forEach(r=>tbl.querySelector("tbody").appendChild(el(`<tr><td>${esc(titleCase(r.st.full_name))}</td><td class="muted">${esc(r.st.year_group)}</td><td>${cell(r.per[0])}</td><td>${cell(r.per[1])}</td><td>${cell(r.per[2])}</td><td class="count">${r.total}</td></tr>`)));
   body.appendChild(tbl);
   window._dashRows=rows; window._dashAY=selAY;
 }
@@ -503,7 +511,7 @@ async function viewStudents(v){
     <table style="margin-top:14px"><thead><tr><th>Name</th><th>Code</th><th>Year</th><th>Email</th><th></th></tr></thead><tbody id="sBody"></tbody></table>
   </div>`));
   const draw=(list)=>{ const b=$("#sBody"); b.innerHTML=""; if(!list.length){b.appendChild(el(`<tr><td colspan="5"><div class="empty">No students yet.</div></td></tr>`));return;}
-    list.forEach(st=>{ const tr=el(`<tr><td>${esc(st.full_name)}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
+    list.forEach(st=>{ const tr=el(`<tr><td>${esc(titleCase(st.full_name))}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
       const d=el(`<button class="sm danger">Delete</button>`); d.onclick=async()=>{ if(!confirm("Delete "+st.full_name+"?"))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
       tr.lastChild.appendChild(d); b.appendChild(tr); }); };
   draw(students);
@@ -564,7 +572,7 @@ async function importStudents(file, v){
   const yearNote = yi<0 ? " All set to Year 1 (no year column found — edit any that are Year 2)." : "";
   se.innerHTML=`<div class="ok">Imported ${out.length} student(s) into ${esc(AY)}${skipped?`, skipped ${skipped} blank row(s)`:""}.${yearNote}</div>`;
   const { data:students } = await sb.from("students").select("*").eq("academic_year",AY).order("year_group").order("full_name");
-  const b=$("#sBody"); if(b){ b.innerHTML=""; students.forEach(st=>{ const tr=el(`<tr><td>${esc(st.full_name)}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td></td></tr>`);
+  const b=$("#sBody"); if(b){ b.innerHTML=""; students.forEach(st=>{ const tr=el(`<tr><td>${esc(titleCase(st.full_name))}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
     const d=el(`<button class="sm danger">Delete</button>`); d.onclick=async()=>{ if(!confirm("Delete "+st.full_name+"?"))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
     tr.lastChild.appendChild(d); b.appendChild(tr); }); }
 }
@@ -722,7 +730,7 @@ async function viewMessages(v){
     v.appendChild(stuCard);
     const slist=$("#stuList");
     if(!students.length) slist.innerHTML=`<div class="muted small">No students with an email in ${esc(AY)}.</div>`;
-    students.forEach(s=>slist.appendChild(el(`<label class="srow" style="display:block;padding:3px 0"><input type="checkbox" class="srcp" value="${s.id}" style="width:auto;margin-right:8px">${esc(s.full_name)} <span class="muted small">${esc(s.year_group)} · ${esc(s.email)}</span></label>`)));
+    students.forEach(s=>slist.appendChild(el(`<label class="srow" style="display:block;padding:3px 0"><input type="checkbox" class="srcp" value="${s.id}" style="width:auto;margin-right:8px">${esc(titleCase(s.full_name))} <span class="muted small">${esc(s.year_group)} · ${esc(s.email)}</span></label>`)));
     $("#stuScope").onchange=()=>{ $("#stuPick").style.display = $("#stuScope").value==="pick" ? "block" : "none"; };
     $("#stuSearch").oninput=e=>{ const qq=e.target.value.toLowerCase(); slist.querySelectorAll(".srow").forEach(r=>{ r.style.display = r.textContent.toLowerCase().includes(qq) ? "block" : "none"; }); };
     const scopeLabel={"Year 1":"all Year 1","Year 2":"all Year 2","all":"all","atrisk":"at-risk","pick":"the selected"};
