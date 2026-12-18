@@ -355,6 +355,7 @@ async function openRoster(session, moduleId){
     <table><thead><tr><th>Student</th><th>Status</th>${ME.role==="coordinator"?"<th>Justified</th>":""}</tr></thead><tbody id="rbody"></tbody></table>
     <div class="toolbar" style="margin-top:14px">
       <button class="sm ghost" id="allPresent">Mark all present</button>
+      <button class="sm danger" id="delSess">Delete session</button>
       <button class="right" id="save">Save attendance</button>
     </div>
     <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
@@ -406,7 +407,8 @@ async function openRoster(session, moduleId){
     if(error){ $("#rosterErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; addBtn.disabled=false; return; }
     openRoster(session, moduleId);
   };
-  $("#allPresent").onclick=()=>{ openRoster(session,moduleId); }; // simplest: reload defaults to present
+  $("#allPresent").onclick=()=>{ openRoster(session,moduleId); };
+  $("#delSess").onclick=async()=>{ if(!confirm("Delete this whole session ("+session.session_date+") and all its attendance? This cannot be undone."))return; const { error }=await sb.from("sessions").delete().eq("id",session.id); if(error){ $("#rosterErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; } go("mark"); }; // simplest: reload defaults to present
   $("#save").onclick=async()=>{
     $("#save").disabled=true;
     const rows=students.map(st=> isCo
