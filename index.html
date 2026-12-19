@@ -22,7 +22,7 @@
   body{margin:0;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
   header{background:var(--brand);color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) 10px calc(16px + env(safe-area-inset-left,0px));display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;position:sticky;top:0;z-index:10;border-bottom:3px solid var(--gold)}
   .hbrand{display:flex;align-items:center;gap:12px;flex:1 1 auto;min-width:0}
-  .hctrl{display:flex;align-items:center;gap:10px}
+  .hctrl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
   header h1{font-size:16px;margin:0;font-weight:600;line-height:1.2}
   header .subttl{font-size:11px;opacity:.85;margin-top:1px}
   .brandlogo{height:36px;background:#fff;border-radius:6px;padding:3px;flex:none;object-fit:contain}
@@ -49,7 +49,7 @@
   button:hover{background:var(--brand-d)} button:disabled{opacity:.5;cursor:default}
   button.ghost{background:#fff;color:var(--brand);border:1px solid var(--line)}
   button.ghost:hover{background:#f0f4fb}
-  button.sm{padding:6px 11px;font-size:13px;font-weight:500}
+  button.sm{padding:6px 11px;font-size:13px;font-weight:500;white-space:nowrap;flex:none}
   button.danger{background:#fff;color:var(--red);border:1px solid #f1cccc}
   .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
   .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow-x:auto}
