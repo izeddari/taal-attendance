@@ -27,6 +27,9 @@
   header .subttl{font-size:11px;opacity:.85;margin-top:1px}
   .brandlogo{height:36px;background:#fff;border-radius:6px;padding:3px;flex:none;object-fit:contain}
   header .who{font-size:12.5px;opacity:.9}
+  .netpill{font-size:11px;padding:3px 9px;border-radius:11px;font-weight:600;white-space:nowrap}
+  .netpill.off{background:#b00020;color:#fff}
+  .netpill.pend{background:var(--gold);color:#3a2d00}
   @media(max-width:560px){ header h1{font-size:15px} header .subttl{font-size:10.5px} .hctrl{flex:1 1 100%;justify-content:space-between} }
   .wrap{max-width:960px;margin:0 auto;padding:16px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px;margin-bottom:16px}
@@ -199,6 +202,51 @@ async function doLogin(){
 }
 async function logout(){ await sb.auth.signOut(); }
 
+/* ====================== OFFLINE MARKING ===================== */
+const LS = window.localStorage;
+function qGet(){ try{ return JSON.parse(LS.getItem("taal_queue")||"{}"); }catch(e){ return {}; } }
+function qSet(o){ try{ LS.setItem("taal_queue", JSON.stringify(o)); }catch(e){} }
+function qCount(){ return Object.keys(qGet()).length; }
+function queueSave(sessionId, rows){ const q=qGet(); q[sessionId]={rows, ts:Date.now()}; qSet(q); }
+function cacheRoster(sid, payload){ try{ LS.setItem("taal_roster_"+sid, JSON.stringify(payload)); }catch(e){} }
+function getCachedRoster(sid){ try{ return JSON.parse(LS.getItem("taal_roster_"+sid)||"null"); }catch(e){ return null; } }
+function mergeCachedMarks(sid, rows){
+  const c=getCachedRoster(sid); if(!c) return;
+  const m=Object.fromEntries((c.marks||[]).map(x=>[x.student_id,x]));
+  rows.forEach(r=>{ m[r.student_id]={...(m[r.student_id]||{}), ...r}; });
+  c.marks=Object.values(m); cacheRoster(sid,c);
+}
+function updateNetPill(){
+  const p=document.getElementById("netPill"); if(!p) return;
+  const n=qCount(), on=navigator.onLine;
+  if(!on){ p.style.display=""; p.className="netpill off"; p.textContent = n ? ("Offline · "+n+" to sync") : "Offline"; }
+  else if(n){ p.style.display=""; p.className="netpill pend"; p.textContent = n+" to sync…"; }
+  else { p.style.display="none"; }
+}
+let FLUSHING=false;
+async function flushQueue(){
+  if(FLUSHING || !navigator.onLine) return;
+  const q=qGet(), ids=Object.keys(q);
+  if(!ids.length){ updateNetPill(); return; }
+  FLUSHING=true; updateNetPill();
+  for(const sid of ids){
+    try{
+      const { error } = await sb.from("attendance").upsert(q[sid].rows,{onConflict:"session_id,student_id"});
+      if(!error){ const cur=qGet(); delete cur[sid]; qSet(cur); }
+      else break;
+    }catch(e){ break; }
+  }
+  FLUSHING=false; updateNetPill();
+}
+let NET_INIT=false;
+function initNet(){
+  updateNetPill(); flushQueue();
+  if(NET_INIT) return; NET_INIT=true;
+  window.addEventListener("online", ()=>{ updateNetPill(); flushQueue(); });
+  window.addEventListener("offline", updateNetPill);
+  setInterval(()=>{ if(navigator.onLine && qCount()) flushQueue(); }, 30000);
+}
+
 function changePassword(){
   const prev=document.getElementById("pwModal"); if(prev) prev.remove();
   const ov=el(`<div id="pwModal" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100;display:flex;align-items:center;justify-content:center;padding:16px">
@@ -244,6 +292,7 @@ function renderApp(){
         </div>
         <div class="hctrl">
           <span class="who">${esc(ME.full_name||ME.email)} · ${ME.role==="coordinator"?"Coordinator":"Teacher"}</span>
+          <span id="netPill" class="netpill" style="display:none"></span>
           <button class="sm ghost" id="chpw">Change password</button>
           <button class="sm ghost" id="out">Sign out</button>
         </div>
@@ -256,6 +305,7 @@ function renderApp(){
     </div>`));
   $("#out").onclick = logout;
   $("#chpw").onclick = changePassword;
+  initNet();
   const tabs = isCo
     ? [["mark","Mark attendance"],["dash","Dashboard"],["reports","Reports"],["calendar","Calendar"],["students","Students"],["modules","Modules"],["staff","Professors"],["messages","Messages"]]
     : [["mark","Mark attendance"],["lookup","Student lookup"],["messages","Messages"]];
@@ -409,11 +459,25 @@ async function openRoster(session, moduleId){
   const v=$("#view");
   v.innerHTML=`<div class="card"><div class="empty">Loading roster…</div></div>`;
   const sessAY = session.academic_year||AY;
-  const [{data:allStu},{data:marks},{data:enr}] = await Promise.all([
-    sb.from("students").select("*").eq("academic_year",sessAY).order("full_name"),
-    sb.from("attendance").select("*").eq("session_id",session.id),
-    sb.from("enrollments").select("student_id").eq("module_id",moduleId).eq("academic_year",sessAY)
-  ]);
+  let allStu, marks, enr, fromCache=false;
+  try{
+    if(!navigator.onLine) throw new Error("offline");
+    const [a,b,c] = await Promise.all([
+      sb.from("students").select("*").eq("academic_year",sessAY).order("full_name"),
+      sb.from("attendance").select("*").eq("session_id",session.id),
+      sb.from("enrollments").select("student_id").eq("module_id",moduleId).eq("academic_year",sessAY)
+    ]);
+    if(a.error||b.error||c.error) throw (a.error||b.error||c.error);
+    allStu=a.data||[]; marks=b.data||[]; enr=c.data||[];
+    cacheRoster(session.id,{allStu,marks,enr,sessAY});
+  }catch(e){
+    const cached=getCachedRoster(session.id);
+    if(cached){ allStu=cached.allStu||[]; marks=cached.marks||[]; enr=cached.enr||[]; fromCache=true; }
+    else {
+      v.innerHTML=`<div class="card"><div class="empty">This roster isn't available offline yet.<br>Open it once while you have a connection, then it will work offline.</div><div class="toolbar" style="margin-top:12px"><button class="sm ghost" id="back0">← Back</button></div></div>`;
+      $("#back0").onclick=()=>go("mark"); return;
+    }
+  }
   const extraSet=new Set((enr||[]).map(e=>e.student_id));
   const map={};
   (allStu||[]).forEach(s=>{ if(s.year_group===yg) map[s.id]={...s,extra:false}; });
@@ -421,6 +485,8 @@ async function openRoster(session, moduleId){
   const students=Object.values(map).sort((a,b)=>(a.full_name||"").localeCompare(b.full_name||""));
   const candidates=(allStu||[]).filter(s=>!map[s.id]);
   const byStu = Object.fromEntries((marks||[]).map(m=>[m.student_id,m]));
+  const pending = qGet()[session.id];
+  if(pending){ pending.rows.forEach(r=>{ byStu[r.student_id]={...(byStu[r.student_id]||{}), ...r}; }); }
   v.innerHTML="";
   const card = el(`<div class="card">
     <div class="toolbar">
@@ -464,7 +530,7 @@ async function openRoster(session, moduleId){
   subWrap.innerHTML=`<span class="small muted" style="margin:0 2px 0 4px">as</span>`+EVAL_SUBS.map(s=>`<label class="small" style="margin:0 8px 0 0;white-space:nowrap"><input type="radio" name="evsub" value="${s}" ${s===curSub?"checked":""} style="width:auto;margin-right:3px">${s}</label>`).join("");
   const refreshSub=()=>{ subWrap.style.display = main.value==="Evaluation" ? "inline-flex" : "none"; };
   refreshSub();
-  const saveType=async()=>{ let val; if(main.value==="Evaluation"){ const r=subWrap.querySelector('input[name=evsub]:checked'); val="Evaluation: "+((r&&r.value)||"Midterm"); } else val=main.value; await sb.from("sessions").update({topic:val}).eq("id",session.id); };
+  const saveType=async()=>{ let val; if(main.value==="Evaluation"){ const r=subWrap.querySelector('input[name=evsub]:checked'); val="Evaluation: "+((r&&r.value)||"Midterm"); } else val=main.value; try{ await sb.from("sessions").update({topic:val}).eq("id",session.id); }catch(e){} };
   main.onchange=()=>{ refreshSub(); saveType(); };
   subWrap.addEventListener("change",e=>{ if(e.target&&e.target.name==="evsub") saveType(); });
   const state = {};
@@ -511,10 +577,21 @@ async function openRoster(session, moduleId){
     const rows=students.map(st=> isCo
       ? ({session_id:session.id, student_id:st.id, status:state[st.id].status, justified:state[st.id].justified})
       : ({session_id:session.id, student_id:st.id, status:state[st.id].status}));
-    const { error } = await sb.from("attendance").upsert(rows,{onConflict:"session_id,student_id"});
+    mergeCachedMarks(session.id, rows);
+    let saved=false, errMsg="";
+    if(navigator.onLine){
+      try{
+        const { error } = await sb.from("attendance").upsert(rows,{onConflict:"session_id,student_id"});
+        if(error) throw error; saved=true;
+      }catch(e){ errMsg=e&&e.message||""; }
+    }
+    if(!saved){ queueSave(session.id, rows); }
+    updateNetPill();
     $("#save").disabled=false;
-    $("#rosterErr").innerHTML = error ? `<div class="err">${esc(error.message)}</div>` : `<div class="ok">Saved ✓</div>`;
-    if(!error) setTimeout(()=>{ const e=$("#rosterErr"); if(e) e.innerHTML=""; },2500);
+    $("#rosterErr").innerHTML = saved
+      ? `<div class="ok">Saved ✓</div>`
+      : `<div class="ok">Saved on this device — it will sync automatically when you're back online.</div>`;
+    setTimeout(()=>{ const e=$("#rosterErr"); if(e) e.innerHTML=""; }, saved?2500:3500);
   };
 }
 
