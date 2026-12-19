@@ -223,7 +223,7 @@ function renderApp(){
     </div>`));
   $("#out").onclick = logout;
   const tabs = isCo
-    ? [["mark","Mark attendance"],["dash","Dashboard"],["students","Students"],["modules","Modules"],["staff","Professors"],["messages","Messages"]]
+    ? [["mark","Mark attendance"],["dash","Dashboard"],["reports","Reports"],["students","Students"],["modules","Modules"],["staff","Professors"],["messages","Messages"]]
     : [["mark","Mark attendance"],["messages","Messages"]];
   const tbar=$("#tabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>go(k,b); tbar.appendChild(b); });
@@ -247,7 +247,7 @@ function go(key, btn){
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#tabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#view"); v.innerHTML=`<div class="empty">Loading…</div>`;
-  ({ mark:viewMark, dash:viewDash, students:viewStudents, modules:viewModules, staff:viewStaff, messages:viewMessages }[key])(v);
+  ({ mark:viewMark, dash:viewDash, reports:viewReports, students:viewStudents, modules:viewModules, staff:viewStaff, messages:viewMessages }[key])(v);
 }
 
 /* =================== MARK ATTENDANCE =================== */
@@ -492,6 +492,212 @@ function exportDashCSV(){
   const lines=[["Academic year","Student","Year","S1 unjustified","S2 unjustified","S3 unjustified","Total"].join(",")];
   rows.forEach(r=>lines.push([q(ay),q(r.st.full_name),q(r.st.year_group),r.per[0],r.per[1],r.per[2],r.total].join(",")));
   dl(`attendance_${ay||"summary"}.csv`, lines.join("\n"));
+}
+
+/* ====================== REPORTS ======================= */
+async function viewReports(v){
+  let rep="summary", selAY=AY, selSem="all", selMod=null;
+  let D=null; // {students,modules,sessions,att,enr,modById,sessById}
+  const ATT_PCT = (p,l,a)=>{ const tot=p+l+a; return tot? Math.round((p+l)/tot*100):null; };
+  v.innerHTML="";
+  v.appendChild(el(`<div class="card">
+    <div class="toolbar">
+      <h2 style="margin:0">Reports</h2>
+      <div class="right row">
+        <label class="small" style="margin:0">Report</label>
+        <select id="repType" style="width:auto">
+          <option value="summary">Per-student summary</option>
+          <option value="studmod">Per student, by module</option>
+          <option value="register">Attendance register</option>
+          <option value="overview">Semester overview</option>
+          <option value="types">By session type</option>
+          <option value="history">Change history</option>
+        </select>
+        <label class="small" style="margin:0">Year</label>
+        <select id="rAY" style="width:auto"></select>
+      </div>
+    </div>
+    <div id="repCtrl" class="row" style="margin:2px 0 6px"></div>
+    <div id="repNote" class="muted small" style="margin-bottom:6px"></div>
+    <div id="repBody"><div class="empty">Loading…</div></div>
+  </div>`));
+  $("#rAY").innerHTML = ayOptions().map(y=>`<option ${y===selAY?"selected":""}>${esc(y)}</option>`).join("");
+
+  async function load(){
+    $("#repBody").innerHTML=`<div class="empty">Loading…</div>`;
+    if(rep==="history"){ controls(); await loadHistory(); return; }
+    const [{data:students},{data:modules},{data:sessions},{data:enr}] = await Promise.all([
+      sb.from("students").select("*").eq("academic_year",selAY).order("full_name"),
+      sb.from("modules").select("*").order("semester").order("code"),
+      sb.from("sessions").select("*").eq("academic_year",selAY),
+      sb.from("enrollments").select("*").eq("academic_year",selAY)
+    ]);
+    let att=[]; const ids=(sessions||[]).map(s=>s.id);
+    if(ids.length){ const {data}=await sb.from("attendance").select("*").in("session_id",ids); att=data||[]; }
+    D={ students:students||[], modules:modules||[], sessions:sessions||[], att, enr:enr||[],
+        modById:Object.fromEntries((modules||[]).map(m=>[m.id,m])),
+        sessById:Object.fromEntries((sessions||[]).map(s=>[s.id,s])) };
+    if(!selMod && D.modules.length) selMod=D.modules[0].id;
+    controls(); render();
+  }
+  function controls(){
+    const c=$("#repCtrl"); c.innerHTML="";
+    if(rep==="history"){ const csv=el(`<button class="sm ghost right" id="rCsv">Export CSV</button>`); csv.onclick=()=>exportCsv(); c.appendChild(csv); return; }
+    if(rep==="register"){
+      c.appendChild(el(`<label class="small" style="margin:0">Module</label>`));
+      const sel=el(`<select id="rMod" style="min-width:210px"></select>`);
+      sel.innerHTML=D.modules.map(m=>`<option value="${m.id}" ${m.id===selMod?"selected":""}>${esc(m.semester)} · ${m.code?esc(m.code)+" ":""}${esc(m.name)}</option>`).join("");
+      sel.onchange=()=>{ selMod=sel.value; render(); }; c.appendChild(sel);
+    } else {
+      c.appendChild(el(`<label class="small" style="margin:0">Semester</label>`));
+      const sel=el(`<select id="rSem" style="width:auto"><option value="all">All</option><option>S1</option><option>S2</option><option>S3</option></select>`);
+      sel.value=selSem; sel.onchange=()=>{ selSem=sel.value; render(); }; c.appendChild(sel);
+    }
+    const csv=el(`<button class="sm ghost right" id="rCsv">Export CSV</button>`); csv.onclick=()=>exportCsv(); c.appendChild(csv);
+  }
+  let CSV=null;
+  function exportCsv(){ if(!CSV)return; dl(CSV.name, CSV.rows.map(r=>r.map(q).join(",")).join("\n")); }
+
+  function render(){
+    const body=$("#repBody"); body.innerHTML=""; $("#repNote").textContent="";
+    if(rep==="summary") renderSummary(body);
+    else if(rep==="studmod") renderStudModule(body);
+    else if(rep==="register") renderRegister(body);
+    else if(rep==="overview") renderOverview(body);
+    else if(rep==="types") renderTypes(body);
+  }
+
+  function semSessions(){ return D.sessions.filter(s=> selSem==="all" ? true : (D.modById[s.module_id]||{}).semester===selSem); }
+
+  function renderSummary(body){
+    $("#repNote").textContent="Attendance % = (present + late) ÷ sessions marked. Flagged at risk at "+RISK_THRESHOLD+"+ unjustified absences.";
+    const ok=new Set(semSessions().map(s=>s.id));
+    const stat={}; D.students.forEach(st=>stat[st.id]={p:0,l:0,a:0,j:0});
+    D.att.forEach(a=>{ if(!ok.has(a.session_id))return; const s=stat[a.student_id]; if(!s)return;
+      if(a.status==="present")s.p++; else if(a.status==="late")s.l++; else if(a.status==="absent"){ s.a++; if(!a.justified)s.j++; } });
+    if(!D.students.length){ body.innerHTML=`<div class="empty">No students for ${esc(selAY)}.</div>`; CSV=null; return; }
+    const tbl=el(`<table><thead><tr><th>Student</th><th>Year</th><th>Sessions</th><th>Present</th><th>Late</th><th>Absent</th><th>Unjust.</th><th>Attend.</th></tr></thead><tbody></tbody></table>`);
+    const tb=tbl.querySelector("tbody"); const out=[["Student","Year","Sessions","Present","Late","Absent","Unjustified","Attendance %"]];
+    D.students.forEach(st=>{ const s=stat[st.id]; const total=s.p+s.l+s.a; const pct=ATT_PCT(s.p,s.l,s.a); const risk=s.j>=RISK_THRESHOLD;
+      tb.appendChild(el(`<tr><td>${esc(titleCase(st.full_name))}${risk?` <span class="pill risk">at risk</span>`:""}</td><td class="muted">${esc(st.year_group)}</td><td>${total}</td><td>${s.p}</td><td>${s.l}</td><td>${s.a}</td><td>${s.j}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
+      out.push([st.full_name,st.year_group,total,s.p,s.l,s.a,s.j,(pct===null?"":pct)]); });
+    body.appendChild(tbl); CSV={name:`summary_${selAY}_${selSem}.csv`, rows:out};
+  }
+
+  function renderStudModule(body){
+    $("#repNote").textContent="Each student's attendance in each of their modules. Attendance % = (present + late) ÷ sessions marked.";
+    const studById=Object.fromEntries(D.students.map(s=>[s.id,s]));
+    const agg={};
+    D.att.forEach(a=>{ const s=D.sessById[a.session_id]; if(!s)return; const m=D.modById[s.module_id]; if(!m)return;
+      if(selSem!=="all" && m.semester!==selSem) return;
+      if(!studById[a.student_id]) return;
+      const k=a.student_id+"|"+s.module_id; const g=(agg[k] ||= {p:0,l:0,a:0,j:0,stu:a.student_id,mod:s.module_id});
+      if(a.status==="present")g.p++; else if(a.status==="late")g.l++; else if(a.status==="absent"){ g.a++; if(!a.justified)g.j++; } });
+    let rows=Object.values(agg).map(g=>({g,st:studById[g.stu],m:D.modById[g.mod]})).filter(r=>r.st&&r.m)
+      .sort((x,y)=> (x.st.full_name||"").localeCompare(y.st.full_name||"") || (x.m.code||"").localeCompare(y.m.code||""));
+    if(!rows.length){ body.innerHTML=`<div class="empty">No attendance recorded yet for ${esc(selAY)}${selSem==="all"?"":" · "+selSem}.</div>`; CSV=null; return; }
+    const tbl=el(`<table><thead><tr><th>Student</th><th>Year</th><th>Module</th><th>Sem</th><th>Sessions</th><th>Present</th><th>Late</th><th>Absent</th><th>Unjust.</th><th>Attend.</th></tr></thead><tbody></tbody></table>`);
+    const tb=tbl.querySelector("tbody"); const out=[["Student","Year","Module","Semester","Sessions","Present","Late","Absent","Unjustified","Attendance %"]];
+    rows.forEach(r=>{ const g=r.g; const total=g.p+g.l+g.a; const pct=ATT_PCT(g.p,g.l,g.a); const risk=g.j>=RISK_THRESHOLD;
+      tb.appendChild(el(`<tr><td>${esc(titleCase(r.st.full_name))}${risk?` <span class="pill risk">at risk</span>`:""}</td><td class="muted">${esc(r.st.year_group)}</td><td>${esc(r.m.code?r.m.code+" · ":"")}${esc(r.m.name)}</td><td class="muted">${esc(r.m.semester)}</td><td>${total}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td>${g.j}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
+      out.push([r.st.full_name,r.st.year_group,(r.m.code?r.m.code+" "+r.m.name:r.m.name),r.m.semester,total,g.p,g.l,g.a,g.j,(pct===null?"":pct)]); });
+    body.appendChild(tbl); CSV={name:`student_by_module_${selAY}_${selSem}.csv`, rows:out};
+  }
+  function renderRegister(body){
+    const m=D.modById[selMod]; if(!m){ body.innerHTML=`<div class="empty">No module.</div>`; CSV=null; return; }
+    const yg=SEM_YEAR[m.semester];
+    const extra=new Set(D.enr.filter(e=>e.module_id===selMod).map(e=>e.student_id));
+    const studs=D.students.filter(st=>st.year_group===yg || extra.has(st.id)).sort((a,b)=>(a.full_name||"").localeCompare(b.full_name||""));
+    const sess=D.sessions.filter(s=>s.module_id===selMod).sort((a,b)=>a.session_date.localeCompare(b.session_date));
+    $("#repNote").textContent=`${esc(m.name)} · ${sess.length} session(s) · ${studs.length} students. P present · L late · A absent (grey = justified).`;
+    if(!sess.length){ body.innerHTML=`<div class="empty">No sessions recorded for this module yet.</div>`; CSV=null; return; }
+    const markOf={}; D.att.forEach(a=>{ markOf[a.session_id+"|"+a.student_id]=a; });
+    const letter={present:"P",late:"L",absent:"A"};
+    const wrap=el(`<div style="overflow-x:auto"></div>`);
+    let head=`<tr><th style="position:sticky;left:0;background:var(--brand)">Student</th>`;
+    sess.forEach(s=>head+=`<th title="${esc(s.session_date)}">${esc(s.session_date.slice(5))}</th>`);
+    head+=`<th>%</th></tr>`;
+    const tbl=el(`<table style="min-width:max-content"><thead>${head}</thead><tbody></tbody></table>`);
+    const tb=tbl.querySelector("tbody");
+    const out=[["Student"].concat(sess.map(s=>s.session_date)).concat(["Attendance %"])];
+    studs.forEach(st=>{ let p=0,l=0,a=0; let tds="";
+      const row=[st.full_name];
+      sess.forEach(s=>{ const mk=markOf[s.id+"|"+st.id]; let ch="", col="var(--muted)";
+        if(mk){ ch=letter[mk.status]||""; if(mk.status==="present"){p++;col="var(--green)";} else if(mk.status==="late"){l++;col="var(--amber)";} else if(mk.status==="absent"){a++;col=mk.justified?"var(--slate)":"var(--red)";} }
+        tds+=`<td style="text-align:center;font-weight:700;color:${col}">${ch||"·"}</td>`; row.push(ch); });
+      const pct=ATT_PCT(p,l,a);
+      tds+=`<td class="count">${pct===null?"—":pct+"%"}</td>`; row.push(pct===null?"":pct);
+      tb.appendChild(el(`<tr><td style="position:sticky;left:0;background:var(--card);font-weight:500">${esc(titleCase(st.full_name))}</td>${tds}</tr>`));
+      out.push(row); });
+    wrap.appendChild(tbl); body.appendChild(wrap);
+    CSV={name:`register_${(m.code||m.name).replace(/\s+/g,"_")}_${selAY}.csv`, rows:out};
+  }
+
+  function renderOverview(body){
+    $("#repNote").textContent="Per module: sessions recorded, attendance %, and students at risk. 0 sessions = not started.";
+    const mods=D.modules.filter(m=> selSem==="all" ? true : m.semester===selSem);
+    if(!mods.length){ body.innerHTML=`<div class="empty">No modules.</div>`; CSV=null; return; }
+    const tbl=el(`<table><thead><tr><th>Sem</th><th>Code</th><th>Module</th><th>Sessions</th><th>Attend.</th><th>At-risk</th></tr></thead><tbody></tbody></table>`);
+    const tb=tbl.querySelector("tbody"); const out=[["Semester","Code","Module","Sessions","Attendance %","At-risk"]];
+    mods.forEach(m=>{ const sids=new Set(D.sessions.filter(s=>s.module_id===m.id).map(s=>s.id));
+      let p=0,l=0,a=0; const unj={};
+      D.att.forEach(x=>{ if(!sids.has(x.session_id))return; if(x.status==="present")p++; else if(x.status==="late")l++; else if(x.status==="absent"){a++; if(!x.justified) unj[x.student_id]=(unj[x.student_id]||0)+1;} });
+      const atrisk=Object.values(unj).filter(n=>n>=RISK_THRESHOLD).length;
+      const pct=ATT_PCT(p,l,a);
+      tb.appendChild(el(`<tr><td>${esc(m.semester)}</td><td class="muted">${esc(m.code||"—")}</td><td>${esc(m.name)}</td><td>${sids.size}</td><td class="count">${sids.size?(pct===null?"—":pct+"%"):"—"}</td><td>${atrisk||""}</td></tr>`));
+      out.push([m.semester,m.code||"",m.name,sids.size,(sids.size&&pct!==null?pct:""),atrisk]); });
+    body.appendChild(tbl); CSV={name:`overview_${selAY}_${selSem}.csv`, rows:out};
+  }
+
+  function renderTypes(body){
+    $("#repNote").textContent="Attendance by session type (Regular / Make-up / Evaluation).";
+    const ok=new Set(semSessions().map(s=>s.id));
+    const typeOf=id=>{ const s=D.sessById[id]; const t=s&&s.topic; return ["Regular session","Make-up class","Evaluation"].includes(t)?t:"Regular session"; };
+    const agg={}; ["Regular session","Make-up class","Evaluation"].forEach(t=>agg[t]={sess:new Set(),p:0,l:0,a:0});
+    semSessions().forEach(s=>agg[typeOf(s.id)].sess.add(s.id));
+    D.att.forEach(x=>{ if(!ok.has(x.session_id))return; const g=agg[typeOf(x.session_id)];
+      if(x.status==="present")g.p++; else if(x.status==="late")g.l++; else if(x.status==="absent")g.a++; });
+    const tbl=el(`<table><thead><tr><th>Session type</th><th>Sessions</th><th>Present</th><th>Late</th><th>Absent</th><th>Attend.</th></tr></thead><tbody></tbody></table>`);
+    const tb=tbl.querySelector("tbody"); const out=[["Session type","Sessions","Present","Late","Absent","Attendance %"]];
+    ["Regular session","Make-up class","Evaluation"].forEach(t=>{ const g=agg[t]; const pct=ATT_PCT(g.p,g.l,g.a);
+      tb.appendChild(el(`<tr><td>${t}</td><td>${g.sess.size}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
+      out.push([t,g.sess.size,g.p,g.l,g.a,(pct===null?"":pct)]); });
+    body.appendChild(tbl); CSV={name:`by_type_${selAY}_${selSem}.csv`, rows:out};
+  }
+
+  async function loadHistory(){
+    const body=$("#repBody");
+    const [{data:log},{data:profs},{data:studs},{data:sess},{data:mods}] = await Promise.all([
+      sb.from("attendance_log").select("*").order("changed_at",{ascending:false}).limit(300),
+      sb.from("profiles").select("id,full_name,email"),
+      sb.from("students").select("id,full_name"),
+      sb.from("sessions").select("id,module_id,session_date"),
+      sb.from("modules").select("id,name,code")
+    ]);
+    const pn=Object.fromEntries((profs||[]).map(p=>[p.id,p.full_name||p.email]));
+    const sn=Object.fromEntries((studs||[]).map(s=>[s.id,s.full_name]));
+    const se=Object.fromEntries((sess||[]).map(s=>[s.id,s]));
+    const mn=Object.fromEntries((mods||[]).map(m=>[m.id,(m.code?m.code+" ":"")+m.name]));
+    $("#repNote").textContent="Most recent 300 attendance changes (newest first).";
+    if(!log||!log.length){ body.innerHTML=`<div class="empty">No changes recorded yet. (The log starts from when the audit migration was run.)</div>`; CSV=null; return; }
+    const fmtd=ts=>{ try{ return new Date(ts).toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}); }catch(e){ return ts; } };
+    const describe=r=>{ if(r.action==="insert") return "marked "+(r.new_status||"")+(r.new_justified?" (justified)":"");
+      if(r.action==="delete") return "removed (was "+(r.old_status||"")+")";
+      const parts=[]; if(r.old_status!==r.new_status) parts.push((r.old_status||"?")+" \u2192 "+(r.new_status||"?"));
+      if(r.old_justified!==r.new_justified) parts.push(r.new_justified?"marked justified":"unmarked justified");
+      return parts.join(", ")||"edited"; };
+    const tbl=el(`<table><thead><tr><th>When</th><th>By</th><th>Student</th><th>Module · date</th><th>Change</th></tr></thead><tbody></tbody></table>`);
+    const tb=tbl.querySelector("tbody"); const out=[["When","By","Student","Module","Session date","Change"]];
+    log.forEach(r=>{ const s=se[r.session_id]; const mod=s?mn[s.module_id]||"":""; const sdate=s?s.session_date:"";
+      const who=pn[r.changed_by]||"Unknown"; const stud=sn[r.student_id]||"(removed)"; const ch=describe(r);
+      tb.appendChild(el(`<tr><td class="muted small">${esc(fmtd(r.changed_at))}</td><td>${esc(titleCase(who))}</td><td>${esc(titleCase(stud))}</td><td class="muted small">${esc(mod)}${sdate?" · "+esc(sdate):""}</td><td>${esc(ch)}</td></tr>`));
+      out.push([fmtd(r.changed_at),who,stud,mod,sdate,ch]); });
+    body.appendChild(tbl); CSV={name:`history_${new Date().toISOString().slice(0,10)}.csv`, rows:out};
+  }
+
+  $("#repType").onchange=()=>{ rep=$("#repType").value; load(); };
+  $("#rAY").onchange=()=>{ selAY=$("#rAY").value; load(); };
+  load();
 }
 const q = s => `"${String(s==null?"":s).replace(/"/g,'""')}"`;
 function dl(name, text){ const b=new Blob([text],{type:"text/csv"}); const a=document.createElement("a"); a.href=URL.createObjectURL(b); a.download=name; a.click(); }
