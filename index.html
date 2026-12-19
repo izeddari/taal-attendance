@@ -27,9 +27,16 @@
   header .subttl{font-size:11px;opacity:.85;margin-top:1px}
   .brandlogo{height:36px;background:#fff;border-radius:6px;padding:3px;flex:none;object-fit:contain}
   header .who{font-size:12.5px;opacity:.9}
+  .appfoot{text-align:center;color:var(--muted);font-size:11.5px;margin:26px 0 calc(16px + env(safe-area-inset-bottom,0px));padding-top:14px;border-top:1px solid var(--line)}
   .netpill{font-size:11px;padding:3px 9px;border-radius:11px;font-weight:600;white-space:nowrap}
   .netpill.off{background:#b00020;color:#fff}
   .netpill.pend{background:var(--gold);color:#3a2d00}
+  .langtog{display:inline-flex;border:1px solid rgba(255,255,255,.5);border-radius:8px;overflow:hidden}
+  .langtog .lt{background:transparent;color:#fff;border:none;border-radius:0;padding:5px 9px;font-size:12px;font-weight:700;min-width:34px}
+  .langtog .lt.on{background:#fff;color:var(--brand)}
+  .login .langtog{border-color:var(--line)}
+  .login .langtog .lt{color:var(--brand)}
+  .login .langtog .lt.on{background:var(--brand);color:#fff}
   @media(max-width:560px){ header h1{font-size:15px} header .subttl{font-size:10.5px} .hctrl{flex:1 1 100%;justify-content:space-between} }
   .wrap{max-width:960px;margin:0 auto;padding:16px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px;margin-bottom:16px}
@@ -107,6 +114,35 @@ const $ = s => document.querySelector(s);
 const el = (h)=>{const t=document.createElement("template");t.innerHTML=h.trim();return t.content.firstChild;};
 const esc = s => (s==null?"":String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const titleCase = s => String(s||"").toLowerCase().replace(/\p{L}+/gu, w=>w[0].toUpperCase()+w.slice(1));
+/* ======================= I18N ========================= */
+let LANG = localStorage.getItem("taal_lang") || "en";
+function t(en, fr){ return (LANG==="fr" && fr!=null) ? fr : en; }
+function topicLabel(tv){
+  if(!tv) return t("Regular session","Séance normale");
+  if(tv.indexOf("Evaluation")===0){ const sub=(tv.split(":")[1]||"").trim();
+    const m={"Midterm":t("Midterm","Partiel"),"Final":t("Final","Final"),"Make-up exam":t("Make-up exam","Rattrapage")};
+    return t("Evaluation","Évaluation")+(sub?(": "+(m[sub]||sub)):""); }
+  if(tv==="Make-up class") return t("Make-up class","Séance de rattrapage");
+  if(tv==="Regular session") return t("Regular session","Séance normale");
+  return tv;
+}
+let CURRENT_TAB = "mark";
+function switchLang(l){
+  LANG = l; try{ localStorage.setItem("taal_lang", l); }catch(e){}
+  document.documentElement.lang = l;
+  if(ME) renderApp(); else renderLogin();
+}
+function langToggleHTML(){
+  return `<span class="langtog">
+    <button class="lt ${LANG==="en"?"on":""}" data-l="en">EN</button>
+    <button class="lt ${LANG==="fr"?"on":""}" data-l="fr">FR</button>
+  </span>`;
+}
+function wireLangToggle(scope){
+  (scope||document).querySelectorAll(".langtog .lt").forEach(b=>{
+    b.onclick=()=>{ if(b.dataset.l!==LANG) switchLang(b.dataset.l); };
+  });
+}
 let ME = null;            // profile {id,email,full_name,role}
 let CACHE = {};           // small in-memory cache
 let AY = "2026-2027";     // current academic year (from settings)
@@ -125,7 +161,7 @@ async function boot(){
   const { data:{ session } } = await sb.auth.getSession();
   if(!session){ renderLogin(); return; }
   const { data:prof, error } = await sb.from("profiles").select("*").eq("id", session.user.id).single();
-  if(error || !prof){ renderLogin("Signed in, but no profile row was found. Ask the coordinator to check your account."); return; }
+  if(error || !prof){ renderLogin(t("Signed in, but no profile row was found. Ask the coordinator to check your account.","Connexion réussie, mais aucun profil n’a été trouvé. Demandez au coordinateur de vérifier votre compte.")); return; }
   ME = prof;
   const { data:st } = await sb.from("settings").select("current_academic_year").eq("id",1).single();
   if(st && st.current_academic_year) AY = st.current_academic_year;
@@ -142,28 +178,31 @@ function renderLogin(msg){
     <div class="login">
       <div class="card">
         <div style="text-align:center;margin-bottom:10px"><img src="https://flshr-um5.ac.ma/sites/default/files/Logo01.png" alt="FLSH" style="height:60px;object-fit:contain" onerror="this.style.display='none'"></div>
+        <div style="text-align:center;margin-bottom:12px">${langToggleHTML()}</div>
         <h2 style="margin:0 0 2px;text-align:center">Theoretical &amp; Applied Linguistics</h2>
-        <p class="muted small" style="text-align:center;margin:0 0 3px">Master Attendance · English Department</p>
-        <p class="muted small" style="text-align:center;margin:0 0 16px">FLSH · Université Mohammed V · Rabat</p>
-        <p class="muted small">Sign in with the email and password set for you.</p>
+        <p class="muted small" style="text-align:center;margin:0 0 3px">${t("Master Attendance · English Department","Présences du Master · Département d’anglais")}</p>
+        <p class="muted small" style="text-align:center;margin:0 0 16px">FLSH · Université Mohammed V de Rabat</p>
+        <p class="muted small">${t("Sign in with the email and password set for you.","Connectez-vous avec l’e-mail et le mot de passe qui vous ont été attribués.")}</p>
         ${msg?`<div class="err">${esc(msg)}</div>`:""}
         <div id="loginErr"></div>
-        <label>Email</label><input id="email" type="email" autocomplete="username">
-        <label>Password</label><input id="pw" type="password" autocomplete="current-password">
-        <div style="margin-top:16px"><button id="go" style="width:100%">Sign in</button></div>
-        <div style="text-align:center;margin-top:12px"><a href="#" id="forgot" class="small" style="color:var(--brand);text-decoration:none">Forgot password?</a></div>
+        <label>${t("Email","E-mail")}</label><input id="email" type="email" autocomplete="username">
+        <label>${t("Password","Mot de passe")}</label><input id="pw" type="password" autocomplete="current-password">
+        <div style="margin-top:16px"><button id="go" style="width:100%">${t("Sign in","Se connecter")}</button></div>
+        <div style="text-align:center;margin-top:12px"><a href="#" id="forgot" class="small" style="color:var(--brand);text-decoration:none">${t("Forgot password?","Mot de passe oublié ?")}</a></div>
       </div>
+      <div style="text-align:center;color:var(--muted);font-size:11.5px;margin-top:16px">© TAAL 2027</div>
     </div>`));
+  wireLangToggle();
   $("#go").onclick = doLogin;
   $("#pw").addEventListener("keydown",e=>{ if(e.key==="Enter") doLogin(); });
   $("#forgot").onclick = async(e)=>{
     e.preventDefault();
     const email=$("#email").value.trim();
-    if(!email){ $("#loginErr").innerHTML=`<div class="err">Type your email in the box above first, then tap "Forgot password?"</div>`; return; }
+    if(!email){ $("#loginErr").innerHTML=`<div class="err">${t('Type your email in the box above first, then tap "Forgot password?"','Saisissez d’abord votre e-mail dans le champ ci-dessus, puis touchez « Mot de passe oublié ? »')}</div>`; return; }
     const redirectTo = location.origin + location.pathname;
     const { error } = await sb.auth.resetPasswordForEmail(email,{ redirectTo });
     if(error){ $("#loginErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
-    $("#loginErr").innerHTML=`<div class="ok">If that address has an account, a reset link is on its way. Open it on this same site to choose a new password.</div>`;
+    $("#loginErr").innerHTML=`<div class="ok">${t("If that address has an account, a reset link is on its way. Open it on this same site to choose a new password.","Si cette adresse correspond à un compte, un lien de réinitialisation vous est envoyé. Ouvrez-le sur ce même site pour choisir un nouveau mot de passe.")}</div>`;
   };
 }
 function renderResetPassword(msg){
@@ -172,18 +211,20 @@ function renderResetPassword(msg){
     <div class="login">
       <div class="card">
         <div style="text-align:center;margin-bottom:10px"><img src="https://flshr-um5.ac.ma/sites/default/files/Logo01.png" alt="FLSH" style="height:54px;object-fit:contain" onerror="this.style.display='none'"></div>
-        <h2 style="text-align:center;margin:0 0 14px">Set a new password</h2>
+        <div style="text-align:center;margin-bottom:12px">${langToggleHTML()}</div>
+        <h2 style="text-align:center;margin:0 0 14px">${t("Set a new password","Définir un nouveau mot de passe")}</h2>
         ${msg?`<div class="err">${esc(msg)}</div>`:""}
         <div id="rpErr"></div>
-        <label>New password</label><input id="np" type="password" autocomplete="new-password">
-        <label>Confirm password</label><input id="np2" type="password" autocomplete="new-password">
-        <div style="margin-top:16px"><button id="rpGo" style="width:100%">Update password</button></div>
+        <label>${t("New password","Nouveau mot de passe")}</label><input id="np" type="password" autocomplete="new-password">
+        <label>${t("Confirm password","Confirmer le mot de passe")}</label><input id="np2" type="password" autocomplete="new-password">
+        <div style="margin-top:16px"><button id="rpGo" style="width:100%">${t("Update password","Mettre à jour le mot de passe")}</button></div>
       </div>
     </div>`));
+  wireLangToggle();
   $("#rpGo").onclick = async()=>{
     const p=$("#np").value, p2=$("#np2").value;
-    if(p.length<6){ $("#rpErr").innerHTML=`<div class="err">Use at least 6 characters.</div>`; return; }
-    if(p!==p2){ $("#rpErr").innerHTML=`<div class="err">The two passwords don't match.</div>`; return; }
+    if(p.length<6){ $("#rpErr").innerHTML=`<div class="err">${t("Use at least 6 characters.","Utilisez au moins 6 caractères.")}</div>`; return; }
+    if(p!==p2){ $("#rpErr").innerHTML=`<div class="err">${t("The two passwords don't match.","Les deux mots de passe ne correspondent pas.")}</div>`; return; }
     $("#rpGo").disabled=true;
     const { error } = await sb.auth.updateUser({ password:p });
     $("#rpGo").disabled=false;
@@ -219,8 +260,8 @@ function mergeCachedMarks(sid, rows){
 function updateNetPill(){
   const p=document.getElementById("netPill"); if(!p) return;
   const n=qCount(), on=navigator.onLine;
-  if(!on){ p.style.display=""; p.className="netpill off"; p.textContent = n ? ("Offline · "+n+" to sync") : "Offline"; }
-  else if(n){ p.style.display=""; p.className="netpill pend"; p.textContent = n+" to sync…"; }
+  if(!on){ p.style.display=""; p.className="netpill off"; p.textContent = n ? (t("Offline","Hors ligne")+" · "+n+" "+t("to sync","à synchroniser")) : t("Offline","Hors ligne"); }
+  else if(n){ p.style.display=""; p.className="netpill pend"; p.textContent = n+" "+t("to sync…","à synchroniser…"); }
   else { p.style.display="none"; }
 }
 let FLUSHING=false;
@@ -251,13 +292,13 @@ function changePassword(){
   const prev=document.getElementById("pwModal"); if(prev) prev.remove();
   const ov=el(`<div id="pwModal" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100;display:flex;align-items:center;justify-content:center;padding:16px">
     <div class="card" style="max-width:360px;width:100%;margin:0">
-      <h3 style="margin:0 0 12px;color:var(--brand)">Change password</h3>
-      <label>New password</label><input id="cpw1" type="password" autocomplete="new-password">
-      <label>Confirm new password</label><input id="cpw2" type="password" autocomplete="new-password">
+      <h3 style="margin:0 0 12px;color:var(--brand)">${t("Change password","Changer le mot de passe")}</h3>
+      <label>${t("New password","Nouveau mot de passe")}</label><input id="cpw1" type="password" autocomplete="new-password">
+      <label>${t("Confirm new password","Confirmer le nouveau mot de passe")}</label><input id="cpw2" type="password" autocomplete="new-password">
       <div id="cpwMsg" style="margin-top:8px"></div>
       <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px">
-        <button class="sm ghost" id="cpwCancel">Cancel</button>
-        <button class="sm" id="cpwSave">Save</button>
+        <button class="sm ghost" id="cpwCancel">${t("Cancel","Annuler")}</button>
+        <button class="sm" id="cpwSave">${t("Save","Enregistrer")}</button>
       </div>
     </div></div>`);
   document.body.appendChild(ov);
@@ -266,12 +307,12 @@ function changePassword(){
   $("#cpwCancel").onclick=close;
   $("#cpwSave").onclick=async()=>{
     const p=$("#cpw1").value, p2=$("#cpw2").value, m=$("#cpwMsg");
-    if(p.length<6){ m.innerHTML=`<div class="err">Password must be at least 6 characters.</div>`; return; }
-    if(p!==p2){ m.innerHTML=`<div class="err">The two passwords don't match.</div>`; return; }
-    m.innerHTML=`<div class="muted small">Saving…</div>`;
+    if(p.length<6){ m.innerHTML=`<div class="err">${t("Password must be at least 6 characters.","Le mot de passe doit comporter au moins 6 caractères.")}</div>`; return; }
+    if(p!==p2){ m.innerHTML=`<div class="err">${t("The two passwords don't match.","Les deux mots de passe ne correspondent pas.")}</div>`; return; }
+    m.innerHTML=`<div class="muted small">${t("Saving…","Enregistrement…")}</div>`;
     const { error } = await sb.auth.updateUser({ password:p });
     if(error){ m.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
-    m.innerHTML=`<div class="ok">Password changed. Use it next time you sign in.</div>`;
+    m.innerHTML=`<div class="ok">${t("Password changed. Use it next time you sign in.","Mot de passe modifié. Utilisez-le à votre prochaine connexion.")}</div>`;
     setTimeout(close,1600);
   };
 }
@@ -287,54 +328,58 @@ function renderApp(){
           <img class="brandlogo" src="https://flshr-um5.ac.ma/sites/default/files/Logo01.png" alt="FLSH" onerror="this.style.display='none'">
           <div style="min-width:0">
             <h1>Theoretical &amp; Applied Linguistics</h1>
-            <div class="subttl">Master attendance · English Dept · FLSH, Université Mohammed V – Rabat</div>
+            <div class="subttl">${t("Master attendance · English Dept · FLSH, Université Mohammed V – Rabat","Présences du Master · Dépt d’anglais · FLSH, Université Mohammed V – Rabat")}</div>
           </div>
         </div>
         <div class="hctrl">
-          <span class="who">${esc(ME.full_name||ME.email)} · ${ME.role==="coordinator"?"Coordinator":"Teacher"}</span>
+          <span class="who">${esc(ME.full_name||ME.email)} · ${ME.role==="coordinator"?t("Coordinator","Coordinateur"):t("Teacher","Enseignant")}</span>
           <span id="netPill" class="netpill" style="display:none"></span>
-          <button class="sm ghost" id="chpw">Change password</button>
-          <button class="sm ghost" id="out">Sign out</button>
+          ${langToggleHTML()}
+          <button class="sm ghost" id="chpw">${t("Change password","Mot de passe")}</button>
+          <button class="sm ghost" id="out">${t("Sign out","Déconnexion")}</button>
         </div>
       </header>
       <div class="wrap">
         <div id="aybar" class="toolbar" style="margin-bottom:6px"></div>
         <div class="tabs" id="tabs"></div>
         <div id="view"></div>
+        <div class="appfoot">© TAAL 2027 · Theoretical &amp; Applied Linguistics · English Dept, FLSH, Université Mohammed V de Rabat</div>
       </div>
     </div>`));
+  wireLangToggle();
   $("#out").onclick = logout;
   $("#chpw").onclick = changePassword;
   initNet();
   const tabs = isCo
-    ? [["mark","Mark attendance"],["dash","Dashboard"],["reports","Reports"],["calendar","Calendar"],["students","Students"],["modules","Modules"],["staff","Professors"],["messages","Messages"]]
-    : [["mark","Mark attendance"],["lookup","Student lookup"],["messages","Messages"]];
+    ? [["mark",t("Mark attendance","Saisir les présences")],["dash",t("Dashboard","Tableau de bord")],["reports",t("Reports","Rapports")],["calendar",t("Calendar","Calendrier")],["students",t("Students","Étudiants")],["modules",t("Modules","Modules")],["staff",t("Professors","Professeurs")],["messages",t("Messages","Messages")]]
+    : [["mark",t("Mark attendance","Saisir les présences")],["lookup",t("Student lookup","Recherche d’étudiant")],["messages",t("Messages","Messages")]];
   const tbar=$("#tabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>go(k,b); tbar.appendChild(b); });
   renderAYBar();
-  go("mark", tbar.firstChild);
+  go(CURRENT_TAB, [...tbar.children].find(b=>b.dataset.k===CURRENT_TAB) || tbar.firstChild);
 }
 async function renderAYBar(){
   const bar=$("#aybar"); if(!bar) return;
-  if(ME.role!=="coordinator"){ bar.innerHTML=`<span class="small muted">Academic year: <strong>${esc(AY)}</strong></span>`; return; }
-  bar.innerHTML=`<span class="small muted">Academic year</span>`;
+  if(ME.role!=="coordinator"){ bar.innerHTML=`<span class="small muted">${t("Academic year","Année universitaire")}: <strong>${esc(AY)}</strong></span>`; return; }
+  bar.innerHTML=`<span class="small muted">${t("Academic year","Année universitaire")}</span>`;
   const sel=el(`<select class="sm" style="width:auto">${ayOptions().map(o=>`<option ${o===AY?"selected":""}>${esc(o)}</option>`).join("")}</select>`);
   sel.onchange=async()=>{ AY=sel.value; await sb.from("settings").update({current_academic_year:AY}).eq("id",1);
     const act=document.querySelector("#tabs button.active"); go(act?act.dataset.k:"mark", act); };
   bar.appendChild(sel);
-  bar.appendChild(el(`<span class="small muted" style="margin-left:6px">View as</span>`));
-  const vsel=el(`<select class="sm" style="width:auto"><option value="">Coordinator (me)</option></select>`);
+  bar.appendChild(el(`<span class="small muted" style="margin-left:6px">${t("View as","Voir en tant que")}</span>`));
+  const vsel=el(`<select class="sm" style="width:auto"><option value="">${t("Coordinator (me)","Coordinateur (moi)")}</option></select>`);
   bar.appendChild(vsel);
-  if(VIEW_AS) bar.appendChild(el(`<span class="right small" style="color:var(--gold);font-weight:600">Viewing as ${esc(VIEW_AS.full_name||VIEW_AS.email||"professor")}</span>`));
-  else bar.appendChild(el(`<span class="right small muted">applies to new sessions &amp; the roster you manage</span>`));
+  if(VIEW_AS) bar.appendChild(el(`<span class="right small" style="color:var(--gold);font-weight:600">${t("Viewing as","Vue en tant que")} ${esc(VIEW_AS.full_name||VIEW_AS.email||t("professor","professeur"))}</span>`));
+  else bar.appendChild(el(`<span class="right small muted">${t("applies to new sessions &amp; the roster you manage","s’applique aux nouvelles séances et à la liste que vous gérez")}</span>`));
   const { data:profs } = await sb.from("profiles").select("id,full_name,email").neq("id",ME.id).order("full_name");
-  vsel.innerHTML=`<option value="">Coordinator (me)</option>`+(profs||[]).map(p=>`<option value="${p.id}" ${VIEW_AS&&VIEW_AS.id===p.id?"selected":""}>${esc(p.full_name||p.email)}</option>`).join("");
+  vsel.innerHTML=`<option value="">${t("Coordinator (me)","Coordinateur (moi)")}</option>`+(profs||[]).map(p=>`<option value="${p.id}" ${VIEW_AS&&VIEW_AS.id===p.id?"selected":""}>${esc(p.full_name||p.email)}</option>`).join("");
   vsel.onchange=()=>{ const id=vsel.value; VIEW_AS = id ? ((profs||[]).find(p=>p.id===id)||{id}) : null; renderApp(); };
 }
 function go(key, btn){
+  CURRENT_TAB = key;
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#tabs [data-k="${key}"]`)).classList.add("active");
-  const v=$("#view"); v.innerHTML=`<div class="empty">Loading…</div>`;
+  const v=$("#view"); v.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
   ({ mark:viewMark, dash:viewDash, reports:viewReports, calendar:viewCalendar, lookup:viewLookup, students:viewStudents, modules:viewModules, staff:viewStaff, messages:viewMessages }[key])(v);
 }
 
@@ -367,18 +412,18 @@ async function viewMark(v){
   if(!effCoord()) q = q.eq("teacher_id", effId());
   const { data:mods, error } = await q;
   if(error) return v.innerHTML=`<div class="card err">${esc(error.message)}</div>`;
-  if(!mods.length) return v.innerHTML=`<div class="card"><div class="empty">${effCoord()?"No modules yet — add them in the Modules tab.":"No modules are linked to this account yet. Ask the coordinator to set it in a module's \u201cCan mark\u201d column."}</div></div>`;
+  if(!mods.length) return v.innerHTML=`<div class="card"><div class="empty">${effCoord()?t("No modules yet — add them in the Modules tab.","Aucun module pour l’instant — ajoutez-les dans l’onglet Modules."):t("No modules are linked to this account yet. Ask the coordinator to set it in a module's \u201cCan mark\u201d column.","Aucun module n’est associé à ce compte. Demandez au coordinateur de le définir dans la colonne « Peut saisir » du module.")}</div></div>`;
   CACHE.mods = Object.fromEntries(mods.map(m=>[m.id,m]));
   const sems = ["S1","S2","S3"].filter(s=>mods.some(m=>m.semester===s));
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
-    <h2>Mark attendance</h2>
+    <h2>${t("Mark attendance","Saisir les présences")}</h2>
     <div id="dateBanner"></div>
     <div id="gapBanner"></div>
     <div class="row">
-      <div style="flex:1;min-width:110px"><label>Semester</label>
+      <div style="flex:1;min-width:110px"><label>${t("Semester","Semestre")}</label>
         <select id="sem">${sems.map(s=>`<option value="${s}">${s}</option>`).join("")}</select></div>
-      <div style="flex:2;min-width:170px"><label>Module</label>
+      <div style="flex:2;min-width:170px"><label>${t("Module","Module")}</label>
         <select id="mod"></select></div>
     </div>
     <div id="sessWrap" style="margin-top:12px"></div>
@@ -388,36 +433,36 @@ async function viewMark(v){
     const list=mods.filter(m=>m.semester===sem);
     $("#mod").innerHTML=list.map(m=>`<option value="${m.id}">${m.code?esc(m.code)+" · ":""}${esc(m.name)}</option>`).join("");
     if(list.length){ loadSessions(list[0].id); }
-    else { $("#sessWrap").innerHTML=`<div class="empty">No modules in this semester.</div>`; }
+    else { $("#sessWrap").innerHTML=`<div class="empty">${t("No modules in this semester.","Aucun module dans ce semestre.")}</div>`; }
   };
   $("#sem").onchange=fillModules;
   $("#mod").onchange=()=>loadSessions($("#mod").value);
   fillModules();
   const jumpTo=(m)=>{ const semSel=$("#sem"); if(semSel.value!==m.semester){ semSel.value=m.semester; fillModules(); } const modSel=$("#mod"); modSel.value=m.id; loadSessions(m.id); const sw=$("#sessWrap"); if(sw) sw.scrollIntoView({behavior:"smooth",block:"nearest"}); };
   if(!effCoord()) gapsForModules(mods).then(items=>{ const gb=$("#gapBanner"); if(!gb||!items.length) return;
-    const box=el(`<div class="note" style="background:#fbe9e9;border-color:#f1cccc;margin:4px 0 0"><div style="font-weight:600;color:var(--red);margin-bottom:4px">Attendance to complete (${items.length})</div></div>`);
+    const box=el(`<div class="note" style="background:#fbe9e9;border-color:#f1cccc;margin:4px 0 0"><div style="font-weight:600;color:var(--red);margin-bottom:4px">${t("Attendance to complete","Présences à compléter")} (${items.length})</div></div>`);
     items.forEach(it=>{ const lbl=(it.m.code?it.m.code+" · ":"")+it.m.name;
-      it.incomplete.forEach(s=>{ const a=el(`<div class="small" style="cursor:pointer;color:var(--brand)">\u2022 ${esc(lbl)} \u2014 ${esc(s.date)} (${s.marked}/${s.total} marked)</div>`); a.onclick=()=>jumpTo(it.m); box.appendChild(a); });
-      if(it.overdue){ const a=el(`<div class="small" style="cursor:pointer;color:var(--brand)">\u2022 ${esc(lbl)} \u2014 no session in the last week (since ${esc(it.last)})</div>`); a.onclick=()=>jumpTo(it.m); box.appendChild(a); } });
+      it.incomplete.forEach(s=>{ const a=el(`<div class="small" style="cursor:pointer;color:var(--brand)">\u2022 ${esc(lbl)} \u2014 ${esc(s.date)} (${s.marked}/${s.total} ${t("marked","saisis")})</div>`); a.onclick=()=>jumpTo(it.m); box.appendChild(a); });
+      if(it.overdue){ const a=el(`<div class="small" style="cursor:pointer;color:var(--brand)">\u2022 ${esc(lbl)} \u2014 ${t("no session in the last week (since","aucune séance depuis une semaine (depuis le")} ${esc(it.last)})</div>`); a.onclick=()=>jumpTo(it.m); box.appendChild(a); } });
     gb.appendChild(box); });
   if(!effCoord()) sb.from("key_dates").select("*").eq("academic_year",AY).then(({data})=>{
     const db=$("#dateBanner"); if(!db||!data) return;
     const today=new Date(); today.setHours(0,0,0,0);
     const soon=data.map(d=>({...d,dt:new Date(d.date+"T00:00:00")})).filter(d=>{ const diff=(d.dt-today)/86400000; return diff>=0&&diff<=30; }).sort((a,b)=>a.date.localeCompare(b.date));
     if(!soon.length) return;
-    const box=el(`<div class="note" style="margin:4px 0 0"><div style="font-weight:600;color:var(--brand-d);margin-bottom:4px">Upcoming dates</div></div>`);
-    soon.forEach(d=>{ const diff=Math.round((d.dt-today)/86400000); const when=diff===0?"today":("in "+diff+" day"+(diff===1?"":"s")); box.appendChild(el(`<div class="small">\u2022 ${esc(d.label)} \u2014 ${esc(d.date)} (${when})${d.semester&&d.semester!=="General"?" · "+esc(d.semester):""}</div>`)); });
+    const box=el(`<div class="note" style="margin:4px 0 0"><div style="font-weight:600;color:var(--brand-d);margin-bottom:4px">${t("Upcoming dates","Dates à venir")}</div></div>`);
+    soon.forEach(d=>{ const diff=Math.round((d.dt-today)/86400000); const when=diff===0?t("today","aujourd’hui"):(LANG==="fr"?("dans "+diff+" jour"+(diff===1?"":"s")):("in "+diff+" day"+(diff===1?"":"s"))); box.appendChild(el(`<div class="small">\u2022 ${esc(d.label)} \u2014 ${esc(d.date)} (${when})${d.semester&&d.semester!=="General"?" · "+esc(d.semester):""}</div>`)); });
     db.appendChild(box);
   });
 }
 async function loadSessions(moduleId){
-  const w=$("#sessWrap"); w.innerHTML=`<div class="muted small">Loading…</div>`;
+  const w=$("#sessWrap"); w.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
   const { data:sess } = await sb.from("sessions").select("*").eq("module_id",moduleId).order("session_date");
   const byDate={}; (sess||[]).forEach(s=>byDate[s.session_date]=s);
   let view = sess && sess.length ? new Date(sess[sess.length-1].session_date+"T00:00:00") : new Date();
   view = new Date(view.getFullYear(), view.getMonth(), 1);
   w.innerHTML=""; const cal=el(`<div></div>`); w.appendChild(cal);
-  const dow=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+  const dow=LANG==="fr"?["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"]:["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
   function render(){
     const y=view.getFullYear(), mo=view.getMonth();
     const start=(new Date(y,mo,1).getDay()+6)%7;   // Monday-first
@@ -433,11 +478,11 @@ async function loadSessions(moduleId){
     g+=`</div>`;
     cal.innerHTML=`<div class="toolbar">
       <button class="sm ghost" id="prev">‹</button>
-      <strong style="min-width:150px;text-align:center">${view.toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</strong>
+      <strong style="min-width:150px;text-align:center">${view.toLocaleDateString(LANG==="fr"?'fr-FR':'en-GB',{month:'long',year:'numeric'})}</strong>
       <button class="sm ghost" id="next">›</button>
-      <span class="right muted small">Tap a day to mark attendance</span>
+      <span class="right muted small">${t("Tap a day to mark attendance","Touchez un jour pour saisir les présences")}</span>
     </div>${g}
-    <p class="muted small" style="margin-top:10px"><span class="pill present">&nbsp;</span> highlighted days already have a session.</p>`;
+    <p class="muted small" style="margin-top:10px"><span class="pill present">&nbsp;</span> ${t("highlighted days already have a session.","les jours surlignés ont déjà une séance.")}</p>`;
     $("#prev").onclick=()=>{ view=new Date(y,mo-1,1); render(); };
     $("#next").onclick=()=>{ view=new Date(y,mo+1,1); render(); };
     cal.querySelectorAll(".calcell[data-date]").forEach(b=>b.onclick=()=>pickDay(b.dataset.date));
@@ -457,7 +502,7 @@ async function openRoster(session, moduleId){
   const mod = CACHE.mods[moduleId];
   const yg = SEM_YEAR[mod.semester];
   const v=$("#view");
-  v.innerHTML=`<div class="card"><div class="empty">Loading roster…</div></div>`;
+  v.innerHTML=`<div class="card"><div class="empty">${t("Loading roster…","Chargement de la liste…")}</div></div>`;
   const sessAY = session.academic_year||AY;
   let allStu, marks, enr, fromCache=false;
   try{
@@ -474,7 +519,7 @@ async function openRoster(session, moduleId){
     const cached=getCachedRoster(session.id);
     if(cached){ allStu=cached.allStu||[]; marks=cached.marks||[]; enr=cached.enr||[]; fromCache=true; }
     else {
-      v.innerHTML=`<div class="card"><div class="empty">This roster isn't available offline yet.<br>Open it once while you have a connection, then it will work offline.</div><div class="toolbar" style="margin-top:12px"><button class="sm ghost" id="back0">← Back</button></div></div>`;
+      v.innerHTML=`<div class="card"><div class="empty">${t("This roster isn't available offline yet.","Cette liste n’est pas encore disponible hors ligne.")}<br>${t("Open it once while you have a connection, then it will work offline.","Ouvrez-la une fois avec une connexion, puis elle fonctionnera hors ligne.")}</div><div class="toolbar" style="margin-top:12px"><button class="sm ghost" id="back0">← ${t("Back","Retour")}</button></div></div>`;
       $("#back0").onclick=()=>go("mark"); return;
     }
   }
@@ -490,31 +535,31 @@ async function openRoster(session, moduleId){
   v.innerHTML="";
   const card = el(`<div class="card">
     <div class="toolbar">
-      <button class="sm ghost" id="back">← Calendar</button>
+      <button class="sm ghost" id="back">← ${t("Calendar","Calendrier")}</button>
       <strong>${esc(mod.name)} · ${esc(session.session_date)}</strong>
-      <span class="right muted small">${yg} · ${esc(sessAY)} · ${students.length} students</span>
+      <span class="right muted small">${yg} · ${esc(sessAY)} · ${students.length} ${t("students","étudiants")}</span>
     </div>
-    <label>Session type</label>
+    <label>${t("Session type","Type de séance")}</label>
     <div class="row" style="margin-bottom:10px">
       <select id="topicMain" class="sm" style="width:auto">
-        <option>Regular session</option>
-        <option>Make-up class</option>
-        <option>Evaluation</option>
+        <option value="Regular session">${t("Regular session","Séance normale")}</option>
+        <option value="Make-up class">${t("Make-up class","Séance de rattrapage")}</option>
+        <option value="Evaluation">${t("Evaluation","Évaluation")}</option>
       </select>
       <span id="topicSubWrap" class="row" style="display:none"></span>
     </div>
     <div id="rosterErr"></div>
-    <table><thead><tr><th>Student</th><th>Status</th>${ME.role==="coordinator"?"<th>Justified</th>":""}</tr></thead><tbody id="rbody"></tbody></table>
+    <table><thead><tr><th>${t("Student","Étudiant")}</th><th>${t("Status","Statut")}</th>${ME.role==="coordinator"?`<th>${t("Justified","Justifié")}</th>`:""}</tr></thead><tbody id="rbody"></tbody></table>
     <div class="toolbar" style="margin-top:14px">
-      <button class="sm ghost" id="allPresent">Mark all present</button>
-      <button class="sm danger" id="delSess">Delete session</button>
-      <button class="right" id="save">Save attendance</button>
+      <button class="sm ghost" id="allPresent">${t("Mark all present","Tous présents")}</button>
+      <button class="sm danger" id="delSess">${t("Delete session","Supprimer la séance")}</button>
+      <button class="right" id="save">${t("Save attendance","Enregistrer")}</button>
     </div>
     <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
-      <div class="small muted" style="margin-bottom:6px">Add a repeater — a student from another group retaking this module:</div>
+      <div class="small muted" style="margin-bottom:6px">${t("Add a repeater — a student from another group retaking this module:","Ajouter un redoublant — un étudiant d’un autre groupe qui refait ce module :")}</div>
       <div class="row">
         <select id="addStu" style="flex:2;min-width:180px"></select>
-        <button class="sm" id="addStuBtn">Add to module</button>
+        <button class="sm" id="addStuBtn">${t("Add to module","Ajouter au module")}</button>
       </div>
     </div>
   </div>`);
@@ -527,7 +572,8 @@ async function openRoster(session, moduleId){
   if(tv.indexOf("Evaluation")===0){ curMain="Evaluation"; const m=(tv.split(":")[1]||"").trim(); if(EVAL_SUBS.includes(m)) curSub=m; }
   else if(tv==="Make-up class") curMain="Make-up class";
   main.value=curMain;
-  subWrap.innerHTML=`<span class="small muted" style="margin:0 2px 0 4px">as</span>`+EVAL_SUBS.map(s=>`<label class="small" style="margin:0 8px 0 0;white-space:nowrap"><input type="radio" name="evsub" value="${s}" ${s===curSub?"checked":""} style="width:auto;margin-right:3px">${s}</label>`).join("");
+  const SUB_LBL={"Midterm":t("Midterm","Partiel"),"Final":t("Final","Final"),"Make-up exam":t("Make-up exam","Rattrapage")};
+  subWrap.innerHTML=`<span class="small muted" style="margin:0 2px 0 4px">${t("as","comme")}</span>`+EVAL_SUBS.map(s=>`<label class="small" style="margin:0 8px 0 0;white-space:nowrap"><input type="radio" name="evsub" value="${s}" ${s===curSub?"checked":""} style="width:auto;margin-right:3px">${SUB_LBL[s]}</label>`).join("");
   const refreshSub=()=>{ subWrap.style.display = main.value==="Evaluation" ? "inline-flex" : "none"; };
   refreshSub();
   const saveType=async()=>{ let val; if(main.value==="Evaluation"){ const r=subWrap.querySelector('input[name=evsub]:checked'); val="Evaluation: "+((r&&r.value)||"Midterm"); } else val=main.value; try{ await sb.from("sessions").update({topic:val}).eq("id",session.id); }catch(e){} };
@@ -536,14 +582,16 @@ async function openRoster(session, moduleId){
   const state = {};
   const isCo = effCoord();
   const statuses=["present","absent","late"];
+  const STATUS_TITLE={present:t("Present","Présent"),absent:t("Absent","Absent"),late:t("Late","Retard")};
+  const STATUS_LETTER={present:"P",absent:"A",late:"L"};
   const body=$("#rbody");
-  if(!students.length) body.appendChild(el(`<tr><td colspan="${isCo?3:2}"><div class="empty">No ${yg} students yet. Add them in the Students tab, or add a repeater below.</div></td></tr>`));
+  if(!students.length) body.appendChild(el(`<tr><td colspan="${isCo?3:2}"><div class="empty">${t("No "+yg+" students yet. Add them in the Students tab, or add a repeater below.",(LANG==="fr"?("Aucun étudiant ("+yg+") pour l’instant. Ajoutez-les dans l’onglet Étudiants, ou ajoutez un redoublant ci-dessous."):null))}</div></td></tr>`));
   students.forEach(st=>{
     const cur = byStu[st.id] || {status:"present",justified:false};
     state[st.id]={status:cur.status, justified:cur.justified};
-    const seg = statuses.map(s=>`<button class="status ${s} ${cur.status===s?'on '+s:''}" data-s="${s}" title="${s[0].toUpperCase()+s.slice(1)}">${s[0].toUpperCase()}</button>`).join("");
+    const seg = statuses.map(s=>`<button class="status ${s} ${cur.status===s?'on '+s:''}" data-s="${s}" title="${STATUS_TITLE[s]}">${STATUS_LETTER[s]}</button>`).join("");
     const tr=el(`<tr data-id="${st.id}">
-      <td>${esc(titleCase(st.full_name))}${st.student_code?` <span class="muted small">${esc(st.student_code)}</span>`:""}${st.extra?` <span class="pill late">repeater</span>`:""}</td>
+      <td>${esc(titleCase(st.full_name))}${st.student_code?` <span class="muted small">${esc(st.student_code)}</span>`:""}${st.extra?` <span class="pill late">${t("repeater","redoublant")}</span>`:""}</td>
       <td><div class="seg">${seg}</div></td>
       ${isCo?`<td><input type="checkbox" class="just" style="width:auto" ${cur.justified?"checked":""}></td>`:""}
     </tr>`);
@@ -554,14 +602,14 @@ async function openRoster(session, moduleId){
     });
     const jc=tr.querySelector(".just"); if(jc) jc.onchange=e=>state[st.id].justified=e.target.checked;
     if(st.extra){
-      const rm=el(`<button class="sm danger" style="margin-left:6px;padding:2px 7px" title="Remove from this module">×</button>`);
-      rm.onclick=async()=>{ if(!confirm("Remove "+st.full_name+" from this module?"))return; await sb.from("enrollments").delete().eq("module_id",moduleId).eq("student_id",st.id).eq("academic_year",sessAY); openRoster(session,moduleId); };
+      const rm=el(`<button class="sm danger" style="margin-left:6px;padding:2px 7px" title="${t("Remove from this module","Retirer de ce module")}">×</button>`);
+      rm.onclick=async()=>{ if(!confirm(t("Remove "+st.full_name+" from this module?",(LANG==="fr"?("Retirer "+st.full_name+" de ce module ?"):null))))return; await sb.from("enrollments").delete().eq("module_id",moduleId).eq("student_id",st.id).eq("academic_year",sessAY); openRoster(session,moduleId); };
       tr.children[0].appendChild(rm);
     }
     body.appendChild(tr);
   });
   const addSel=$("#addStu"), addBtn=$("#addStuBtn");
-  if(!candidates.length){ addSel.innerHTML=`<option value="">— no other students —</option>`; addSel.disabled=true; addBtn.disabled=true; }
+  if(!candidates.length){ addSel.innerHTML=`<option value="">${t("— no other students —","— aucun autre étudiant —")}</option>`; addSel.disabled=true; addBtn.disabled=true; }
   else { addSel.innerHTML=candidates.map(s=>`<option value="${s.id}">${esc(s.full_name)} (${esc(s.year_group)})</option>`).join(""); }
   addBtn.onclick=async()=>{
     const sid=addSel.value; if(!sid) return;
@@ -571,7 +619,7 @@ async function openRoster(session, moduleId){
     openRoster(session, moduleId);
   };
   $("#allPresent").onclick=()=>{ openRoster(session,moduleId); };
-  $("#delSess").onclick=async()=>{ if(!confirm("Delete this whole session ("+session.session_date+") and all its attendance? This cannot be undone."))return; const { error }=await sb.from("sessions").delete().eq("id",session.id); if(error){ $("#rosterErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; } go("mark"); }; // simplest: reload defaults to present
+  $("#delSess").onclick=async()=>{ if(!confirm(t("Delete this whole session ("+session.session_date+") and all its attendance? This cannot be undone.",(LANG==="fr"?("Supprimer toute cette séance ("+session.session_date+") et toutes ses présences ? Cette action est irréversible."):null))))return; const { error }=await sb.from("sessions").delete().eq("id",session.id); if(error){ $("#rosterErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; } go("mark"); };
   $("#save").onclick=async()=>{
     $("#save").disabled=true;
     const rows=students.map(st=> isCo
@@ -589,8 +637,8 @@ async function openRoster(session, moduleId){
     updateNetPill();
     $("#save").disabled=false;
     $("#rosterErr").innerHTML = saved
-      ? `<div class="ok">Saved ✓</div>`
-      : `<div class="ok">Saved on this device — it will sync automatically when you're back online.</div>`;
+      ? `<div class="ok">${t("Saved ✓","Enregistré ✓")}</div>`
+      : `<div class="ok">${t("Saved on this device — it will sync automatically when you're back online.","Enregistré sur cet appareil — la synchronisation se fera automatiquement une fois en ligne.")}</div>`;
     setTimeout(()=>{ const e=$("#rosterErr"); if(e) e.innerHTML=""; }, saved?2500:3500);
   };
 }
@@ -601,20 +649,20 @@ async function viewDash(v){
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
     <div class="toolbar">
-      <h2 style="margin:0">Dashboard</h2>
+      <h2 style="margin:0">${t("Dashboard","Tableau de bord")}</h2>
       <div class="right row">
-        <label style="margin:0" class="small">Year</label>
+        <label style="margin:0" class="small">${t("Year","Année")}</label>
         <select id="dAY" style="width:auto"></select>
-        <label style="margin:0" class="small">At-risk ≥</label>
+        <label style="margin:0" class="small">${t("At-risk ≥","À risque ≥")}</label>
         <input id="thr" type="number" min="1" value="${RISK_THRESHOLD}" style="width:60px">
-        <button class="sm ghost" id="csv">Export CSV</button>
+        <button class="sm ghost" id="csv">${t("Export CSV","Exporter CSV")}</button>
       </div>
     </div>
-    <div id="dashBody"><div class="empty">Loading…</div></div>
+    <div id="dashBody"><div class="empty">${t("Loading…","Chargement…")}</div></div>
   </div>`));
   $("#dAY").innerHTML = ayOptions().map(y=>`<option ${y===selAY?"selected":""}>${esc(y)}</option>`).join("");
   async function load(){
-    const body=$("#dashBody"); body.innerHTML=`<div class="empty">Loading…</div>`;
+    const body=$("#dashBody"); body.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
     const [{data:students},{data:modules},{data:sessions}] = await Promise.all([
       sb.from("students").select("*").eq("academic_year",selAY).order("full_name"),
       sb.from("modules").select("*"),
@@ -640,16 +688,16 @@ function renderDash(body, students, modules, sessions, att, selAY){
   const cell=n=> n>=RISK_THRESHOLD ? `<span class="pill risk">${n}</span>` : (n||0);
   const rows=students.map(st=>{ const per=sems.map(se=>stat[st.id]?.[se]?.unj||0); return {st,per,total:per.reduce((a,b)=>a+b,0)}; });
   body.innerHTML="";
-  if(!students.length){ body.innerHTML=`<div class="empty">No students for ${esc(selAY)}. Add them in the Students tab.</div>`; window._dashRows=[]; window._dashAY=selAY; return; }
+  if(!students.length){ body.innerHTML=`<div class="empty">${t("No students for "+esc(selAY)+". Add them in the Students tab.",(LANG==="fr"?("Aucun étudiant pour "+esc(selAY)+". Ajoutez-les dans l’onglet Étudiants."):null))}</div>`; window._dashRows=[]; window._dashAY=selAY; return; }
   const atRisk=rows.filter(r=>r.per.some(x=>x>=RISK_THRESHOLD));
   if(atRisk.length){
-    body.appendChild(el(`<h3>At-risk (≥ ${RISK_THRESHOLD} unjustified in a semester)</h3>`));
-    const t=el(`<table><thead><tr><th>Student</th><th>Year</th><th>S1</th><th>S2</th><th>S3</th></tr></thead><tbody></tbody></table>`);
-    atRisk.forEach(r=>t.querySelector("tbody").appendChild(el(`<tr><td>${esc(titleCase(r.st.full_name))} <span class="pill risk">at risk</span></td><td class="muted">${esc(r.st.year_group)}</td><td>${cell(r.per[0])}</td><td>${cell(r.per[1])}</td><td>${cell(r.per[2])}</td></tr>`)));
-    body.appendChild(t);
+    body.appendChild(el(`<h3>${t("At-risk (≥ "+RISK_THRESHOLD+" unjustified in a semester)",(LANG==="fr"?("À risque (≥ "+RISK_THRESHOLD+" absences injustifiées sur un semestre)"):null))}</h3>`));
+    const tb=el(`<table><thead><tr><th>${t("Student","Étudiant")}</th><th>${t("Year","Année")}</th><th>S1</th><th>S2</th><th>S3</th></tr></thead><tbody></tbody></table>`);
+    atRisk.forEach(r=>tb.querySelector("tbody").appendChild(el(`<tr><td>${esc(titleCase(r.st.full_name))} <span class="pill risk">${t("at risk","à risque")}</span></td><td class="muted">${esc(r.st.year_group)}</td><td>${cell(r.per[0])}</td><td>${cell(r.per[1])}</td><td>${cell(r.per[2])}</td></tr>`)));
+    body.appendChild(tb);
   }
-  body.appendChild(el(`<h3>All students — unjustified absences by semester</h3>`));
-  const tbl=el(`<table><thead><tr><th>Student</th><th>Year</th><th>S1</th><th>S2</th><th>S3</th><th>Total</th></tr></thead><tbody></tbody></table>`);
+  body.appendChild(el(`<h3>${t("All students — unjustified absences by semester","Tous les étudiants — absences injustifiées par semestre")}</h3>`));
+  const tbl=el(`<table><thead><tr><th>${t("Student","Étudiant")}</th><th>${t("Year","Année")}</th><th>S1</th><th>S2</th><th>S3</th><th>${t("Total","Total")}</th></tr></thead><tbody></tbody></table>`);
   rows.forEach(r=>tbl.querySelector("tbody").appendChild(el(`<tr><td>${esc(titleCase(r.st.full_name))}</td><td class="muted">${esc(r.st.year_group)}</td><td>${cell(r.per[0])}</td><td>${cell(r.per[1])}</td><td>${cell(r.per[2])}</td><td class="count">${r.total}</td></tr>`)));
   body.appendChild(tbl);
   window._dashRows=rows; window._dashAY=selAY;
@@ -669,31 +717,31 @@ async function viewReports(v){
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
     <div class="toolbar">
-      <h2 style="margin:0">Reports</h2>
+      <h2 style="margin:0">${t("Reports","Rapports")}</h2>
       <div class="right row">
-        <label class="small" style="margin:0">Report</label>
+        <label class="small" style="margin:0">${t("Report","Rapport")}</label>
         <select id="repType" style="width:auto">
-          <option value="summary">Per-student summary</option>
-          <option value="studmod">Per student, by module</option>
-          <option value="register">Attendance register</option>
-          <option value="overview">Semester overview</option>
-          <option value="types">By session type</option>
-          <option value="gaps">Marking gaps</option>
-          <option value="history">Change history</option>
-          <option value="backup">Backup (download all)</option>
+          <option value="summary">${t("Per-student summary","Synthèse par étudiant")}</option>
+          <option value="studmod">${t("Per student, by module","Par étudiant, par module")}</option>
+          <option value="register">${t("Attendance register","Registre de présence")}</option>
+          <option value="overview">${t("Semester overview","Vue d’ensemble du semestre")}</option>
+          <option value="types">${t("By session type","Par type de séance")}</option>
+          <option value="gaps">${t("Marking gaps","Saisies manquantes")}</option>
+          <option value="history">${t("Change history","Historique des modifications")}</option>
+          <option value="backup">${t("Backup (download all)","Sauvegarde (tout télécharger)")}</option>
         </select>
-        <label class="small" style="margin:0">Year</label>
+        <label class="small" style="margin:0">${t("Year","Année")}</label>
         <select id="rAY" style="width:auto"></select>
       </div>
     </div>
     <div id="repCtrl" class="row" style="margin:2px 0 6px"></div>
     <div id="repNote" class="muted small" style="margin-bottom:6px"></div>
-    <div id="repBody"><div class="empty">Loading…</div></div>
+    <div id="repBody"><div class="empty">${t("Loading…","Chargement…")}</div></div>
   </div>`));
   $("#rAY").innerHTML = ayOptions().map(y=>`<option ${y===selAY?"selected":""}>${esc(y)}</option>`).join("");
 
   async function load(){
-    $("#repBody").innerHTML=`<div class="empty">Loading…</div>`;
+    $("#repBody").innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
     if(rep==="history"){ controls(); await loadHistory(); return; }
     if(rep==="backup"){ controls(); renderBackup(); return; }
     if(rep==="gaps"){ controls(); await loadGaps(); return; }
@@ -713,19 +761,19 @@ async function viewReports(v){
   }
   function controls(){
     const c=$("#repCtrl"); c.innerHTML="";
-    if(rep==="history"){ const csv=el(`<button class="sm ghost right" id="rCsv">Export CSV</button>`); csv.onclick=()=>exportCsv(); c.appendChild(csv); return; }
+    if(rep==="history"){ const csv=el(`<button class="sm ghost right" id="rCsv">${t("Export CSV","Exporter CSV")}</button>`); csv.onclick=()=>exportCsv(); c.appendChild(csv); return; }
     if(rep==="backup"){ return; }
     if(rep==="register"){
-      c.appendChild(el(`<label class="small" style="margin:0">Module</label>`));
+      c.appendChild(el(`<label class="small" style="margin:0">${t("Module","Module")}</label>`));
       const sel=el(`<select id="rMod" style="min-width:210px"></select>`);
       sel.innerHTML=D.modules.map(m=>`<option value="${m.id}" ${m.id===selMod?"selected":""}>${esc(m.semester)} · ${m.code?esc(m.code)+" ":""}${esc(m.name)}</option>`).join("");
       sel.onchange=()=>{ selMod=sel.value; render(); }; c.appendChild(sel);
     } else {
-      c.appendChild(el(`<label class="small" style="margin:0">Semester</label>`));
-      const sel=el(`<select id="rSem" style="width:auto"><option value="all">All</option><option>S1</option><option>S2</option><option>S3</option></select>`);
+      c.appendChild(el(`<label class="small" style="margin:0">${t("Semester","Semestre")}</label>`));
+      const sel=el(`<select id="rSem" style="width:auto"><option value="all">${t("All","Tous")}</option><option>S1</option><option>S2</option><option>S3</option></select>`);
       sel.value=selSem; sel.onchange=()=>{ selSem=sel.value; (rep==="gaps"?load():render()); }; c.appendChild(sel);
     }
-    const csv=el(`<button class="sm ghost right" id="rCsv">Export CSV</button>`); csv.onclick=()=>exportCsv(); c.appendChild(csv);
+    const csv=el(`<button class="sm ghost right" id="rCsv">${t("Export CSV","Exporter CSV")}</button>`); csv.onclick=()=>exportCsv(); c.appendChild(csv);
   }
   let CSV=null;
   function exportCsv(){ if(!CSV)return; dl(CSV.name, CSV.rows.map(r=>r.map(q).join(",")).join("\n")); }
@@ -742,22 +790,22 @@ async function viewReports(v){
   function semSessions(){ return D.sessions.filter(s=> selSem==="all" ? true : (D.modById[s.module_id]||{}).semester===selSem); }
 
   function renderSummary(body){
-    $("#repNote").textContent="Attendance % = (present + late) ÷ sessions marked. Flagged at risk at "+RISK_THRESHOLD+"+ unjustified absences.";
+    $("#repNote").textContent=t("Attendance % = (present + late) ÷ sessions marked. Flagged at risk at "+RISK_THRESHOLD+"+ unjustified absences.",(LANG==="fr"?("% de présence = (présent + retard) ÷ séances saisies. Signalé à risque à partir de "+RISK_THRESHOLD+" absences injustifiées."):null));
     const ok=new Set(semSessions().map(s=>s.id));
     const stat={}; D.students.forEach(st=>stat[st.id]={p:0,l:0,a:0,j:0});
     D.att.forEach(a=>{ if(!ok.has(a.session_id))return; const s=stat[a.student_id]; if(!s)return;
       if(a.status==="present")s.p++; else if(a.status==="late")s.l++; else if(a.status==="absent"){ s.a++; if(!a.justified)s.j++; } });
-    if(!D.students.length){ body.innerHTML=`<div class="empty">No students for ${esc(selAY)}.</div>`; CSV=null; return; }
-    const tbl=el(`<table><thead><tr><th>Student</th><th>Year</th><th>Sessions</th><th>Present</th><th>Late</th><th>Absent</th><th>Unjust.</th><th>Attend.</th></tr></thead><tbody></tbody></table>`);
+    if(!D.students.length){ body.innerHTML=`<div class="empty">${t("No students for "+esc(selAY)+".",(LANG==="fr"?("Aucun étudiant pour "+esc(selAY)+"."):null))}</div>`; CSV=null; return; }
+    const tbl=el(`<table><thead><tr><th>${t("Student","Étudiant")}</th><th>${t("Year","Année")}</th><th>${t("Sessions","Séances")}</th><th>${t("Present","Présent")}</th><th>${t("Late","Retard")}</th><th>${t("Absent","Absent")}</th><th>${t("Unjust.","Injust.")}</th><th>${t("Attend.","Prés.")}</th></tr></thead><tbody></tbody></table>`);
     const tb=tbl.querySelector("tbody"); const out=[["Student","Year","Sessions","Present","Late","Absent","Unjustified","Attendance %"]];
     D.students.forEach(st=>{ const s=stat[st.id]; const total=s.p+s.l+s.a; const pct=ATT_PCT(s.p,s.l,s.a); const risk=s.j>=RISK_THRESHOLD;
-      tb.appendChild(el(`<tr><td>${esc(titleCase(st.full_name))}${risk?` <span class="pill risk">at risk</span>`:""}</td><td class="muted">${esc(st.year_group)}</td><td>${total}</td><td>${s.p}</td><td>${s.l}</td><td>${s.a}</td><td>${s.j}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
+      tb.appendChild(el(`<tr><td>${esc(titleCase(st.full_name))}${risk?` <span class="pill risk">${t("at risk","à risque")}</span>`:""}</td><td class="muted">${esc(st.year_group)}</td><td>${total}</td><td>${s.p}</td><td>${s.l}</td><td>${s.a}</td><td>${s.j}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
       out.push([st.full_name,st.year_group,total,s.p,s.l,s.a,s.j,(pct===null?"":pct)]); });
     body.appendChild(tbl); CSV={name:`summary_${selAY}_${selSem}.csv`, rows:out};
   }
 
   function renderStudModule(body){
-    $("#repNote").textContent="Each student's attendance in each of their modules. Attendance % = (present + late) ÷ sessions marked.";
+    $("#repNote").textContent=t("Each student's attendance in each of their modules. Attendance % = (present + late) ÷ sessions marked.","Présence de chaque étudiant dans chacun de ses modules. % de présence = (présent + retard) ÷ séances saisies.");
     const studById=Object.fromEntries(D.students.map(s=>[s.id,s]));
     const agg={};
     D.att.forEach(a=>{ const s=D.sessById[a.session_id]; if(!s)return; const m=D.modById[s.module_id]; if(!m)return;
@@ -767,26 +815,28 @@ async function viewReports(v){
       if(a.status==="present")g.p++; else if(a.status==="late")g.l++; else if(a.status==="absent"){ g.a++; if(!a.justified)g.j++; } });
     let rows=Object.values(agg).map(g=>({g,st:studById[g.stu],m:D.modById[g.mod]})).filter(r=>r.st&&r.m)
       .sort((x,y)=> (x.st.full_name||"").localeCompare(y.st.full_name||"") || (x.m.code||"").localeCompare(y.m.code||""));
-    if(!rows.length){ body.innerHTML=`<div class="empty">No attendance recorded yet for ${esc(selAY)}${selSem==="all"?"":" · "+selSem}.</div>`; CSV=null; return; }
-    const tbl=el(`<table><thead><tr><th>Student</th><th>Year</th><th>Module</th><th>Sem</th><th>Sessions</th><th>Present</th><th>Late</th><th>Absent</th><th>Unjust.</th><th>Attend.</th></tr></thead><tbody></tbody></table>`);
+    if(!rows.length){ body.innerHTML=`<div class="empty">${t("No attendance recorded yet for "+esc(selAY)+(selSem==="all"?"":" · "+selSem)+".",(LANG==="fr"?("Aucune présence enregistrée pour "+esc(selAY)+(selSem==="all"?"":" · "+selSem)+"."):null))}</div>`; CSV=null; return; }
+    const tbl=el(`<table><thead><tr><th>${t("Student","Étudiant")}</th><th>${t("Year","Année")}</th><th>${t("Module","Module")}</th><th>${t("Sem","Sem")}</th><th>${t("Sessions","Séances")}</th><th>${t("Present","Présent")}</th><th>${t("Late","Retard")}</th><th>${t("Absent","Absent")}</th><th>${t("Unjust.","Injust.")}</th><th>${t("Attend.","Prés.")}</th></tr></thead><tbody></tbody></table>`);
     const tb=tbl.querySelector("tbody"); const out=[["Student","Year","Module","Semester","Sessions","Present","Late","Absent","Unjustified","Attendance %"]];
     rows.forEach(r=>{ const g=r.g; const total=g.p+g.l+g.a; const pct=ATT_PCT(g.p,g.l,g.a); const risk=g.j>=RISK_THRESHOLD;
-      tb.appendChild(el(`<tr><td>${esc(titleCase(r.st.full_name))}${risk?` <span class="pill risk">at risk</span>`:""}</td><td class="muted">${esc(r.st.year_group)}</td><td>${esc(r.m.code?r.m.code+" · ":"")}${esc(r.m.name)}</td><td class="muted">${esc(r.m.semester)}</td><td>${total}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td>${g.j}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
+      tb.appendChild(el(`<tr><td>${esc(titleCase(r.st.full_name))}${risk?` <span class="pill risk">${t("at risk","à risque")}</span>`:""}</td><td class="muted">${esc(r.st.year_group)}</td><td>${esc(r.m.code?r.m.code+" · ":"")}${esc(r.m.name)}</td><td class="muted">${esc(r.m.semester)}</td><td>${total}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td>${g.j}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
       out.push([r.st.full_name,r.st.year_group,(r.m.code?r.m.code+" "+r.m.name:r.m.name),r.m.semester,total,g.p,g.l,g.a,g.j,(pct===null?"":pct)]); });
     body.appendChild(tbl); CSV={name:`student_by_module_${selAY}_${selSem}.csv`, rows:out};
   }
   function renderRegister(body){
-    const m=D.modById[selMod]; if(!m){ body.innerHTML=`<div class="empty">No module.</div>`; CSV=null; return; }
+    const m=D.modById[selMod]; if(!m){ body.innerHTML=`<div class="empty">${t("No module.","Aucun module.")}</div>`; CSV=null; return; }
     const yg=SEM_YEAR[m.semester];
     const extra=new Set(D.enr.filter(e=>e.module_id===selMod).map(e=>e.student_id));
     const studs=D.students.filter(st=>st.year_group===yg || extra.has(st.id)).sort((a,b)=>(a.full_name||"").localeCompare(b.full_name||""));
     const sess=D.sessions.filter(s=>s.module_id===selMod).sort((a,b)=>a.session_date.localeCompare(b.session_date));
-    $("#repNote").textContent=`${esc(m.name)} · ${sess.length} session(s) · ${studs.length} students. P present · L late · A absent (grey = justified).`;
-    if(!sess.length){ body.innerHTML=`<div class="empty">No sessions recorded for this module yet.</div>`; CSV=null; return; }
+    $("#repNote").textContent=LANG==="fr"
+      ? `${m.name} · ${sess.length} séance(s) · ${studs.length} étudiants. P présent · L retard · A absent (gris = justifié).`
+      : `${m.name} · ${sess.length} session(s) · ${studs.length} students. P present · L late · A absent (grey = justified).`;
+    if(!sess.length){ body.innerHTML=`<div class="empty">${t("No sessions recorded for this module yet.","Aucune séance enregistrée pour ce module.")}</div>`; CSV=null; return; }
     const markOf={}; D.att.forEach(a=>{ markOf[a.session_id+"|"+a.student_id]=a; });
     const letter={present:"P",late:"L",absent:"A"};
     const wrap=el(`<div style="overflow-x:auto"></div>`);
-    let head=`<tr><th style="position:sticky;left:0;background:var(--brand)">Student</th>`;
+    let head=`<tr><th style="position:sticky;left:0;background:var(--brand)">${t("Student","Étudiant")}</th>`;
     sess.forEach(s=>head+=`<th title="${esc(s.session_date)}">${esc(s.session_date.slice(5))}</th>`);
     head+=`<th>%</th></tr>`;
     const tbl=el(`<table style="min-width:max-content"><thead>${head}</thead><tbody></tbody></table>`);
@@ -806,10 +856,10 @@ async function viewReports(v){
   }
 
   function renderOverview(body){
-    $("#repNote").textContent="Per module: sessions recorded, attendance %, and students at risk. 0 sessions = not started.";
+    $("#repNote").textContent=t("Per module: sessions recorded, attendance %, and students at risk. 0 sessions = not started.","Par module : séances enregistrées, % de présence et étudiants à risque. 0 séance = non commencé.");
     const mods=D.modules.filter(m=> selSem==="all" ? true : m.semester===selSem);
-    if(!mods.length){ body.innerHTML=`<div class="empty">No modules.</div>`; CSV=null; return; }
-    const tbl=el(`<table><thead><tr><th>Sem</th><th>Code</th><th>Module</th><th>Sessions</th><th>Attend.</th><th>At-risk</th></tr></thead><tbody></tbody></table>`);
+    if(!mods.length){ body.innerHTML=`<div class="empty">${t("No modules.","Aucun module.")}</div>`; CSV=null; return; }
+    const tbl=el(`<table><thead><tr><th>${t("Sem","Sem")}</th><th>${t("Code","Code")}</th><th>${t("Module","Module")}</th><th>${t("Sessions","Séances")}</th><th>${t("Attend.","Prés.")}</th><th>${t("At-risk","À risque")}</th></tr></thead><tbody></tbody></table>`);
     const tb=tbl.querySelector("tbody"); const out=[["Semester","Code","Module","Sessions","Attendance %","At-risk"]];
     mods.forEach(m=>{ const sids=new Set(D.sessions.filter(s=>s.module_id===m.id).map(s=>s.id));
       let p=0,l=0,a=0; const unj={};
@@ -822,20 +872,20 @@ async function viewReports(v){
   }
 
   function renderTypes(body){
-    $("#repNote").textContent="Attendance by session type.";
+    $("#repNote").textContent=t("Attendance by session type.","Présence par type de séance.");
     const ok=new Set(semSessions().map(s=>s.id));
     const typeOf=id=>{ const s=D.sessById[id]; return (s&&s.topic)||"Regular session"; };
     const agg={};
-    semSessions().forEach(s=>{ const t=typeOf(s.id); (agg[t] ||= {sess:new Set(),p:0,l:0,a:0}).sess.add(s.id); });
-    D.att.forEach(x=>{ if(!ok.has(x.session_id))return; const t=typeOf(x.session_id); const g=(agg[t] ||= {sess:new Set(),p:0,l:0,a:0});
+    semSessions().forEach(s=>{ const tp=typeOf(s.id); (agg[tp] ||= {sess:new Set(),p:0,l:0,a:0}).sess.add(s.id); });
+    D.att.forEach(x=>{ if(!ok.has(x.session_id))return; const tp=typeOf(x.session_id); const g=(agg[tp] ||= {sess:new Set(),p:0,l:0,a:0});
       if(x.status==="present")g.p++; else if(x.status==="late")g.l++; else if(x.status==="absent")g.a++; });
     const types=Object.keys(agg).sort();
-    if(!types.length){ body.innerHTML=`<div class="empty">No sessions in scope.</div>`; CSV=null; return; }
-    const tbl=el(`<table><thead><tr><th>Session type</th><th>Sessions</th><th>Present</th><th>Late</th><th>Absent</th><th>Attend.</th></tr></thead><tbody></tbody></table>`);
+    if(!types.length){ body.innerHTML=`<div class="empty">${t("No sessions in scope.","Aucune séance dans ce périmètre.")}</div>`; CSV=null; return; }
+    const tbl=el(`<table><thead><tr><th>${t("Session type","Type de séance")}</th><th>${t("Sessions","Séances")}</th><th>${t("Present","Présent")}</th><th>${t("Late","Retard")}</th><th>${t("Absent","Absent")}</th><th>${t("Attend.","Prés.")}</th></tr></thead><tbody></tbody></table>`);
     const tb=tbl.querySelector("tbody"); const out=[["Session type","Sessions","Present","Late","Absent","Attendance %"]];
-    types.forEach(t=>{ const g=agg[t]; const pct=ATT_PCT(g.p,g.l,g.a);
-      tb.appendChild(el(`<tr><td>${esc(t)}</td><td>${g.sess.size}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
-      out.push([t,g.sess.size,g.p,g.l,g.a,(pct===null?"":pct)]); });
+    types.forEach(tp=>{ const g=agg[tp]; const pct=ATT_PCT(g.p,g.l,g.a);
+      tb.appendChild(el(`<tr><td>${esc(topicLabel(tp))}</td><td>${g.sess.size}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
+      out.push([tp,g.sess.size,g.p,g.l,g.a,(pct===null?"":pct)]); });
     body.appendChild(tbl); CSV={name:`by_type_${selAY}_${selSem}.csv`, rows:out};
   }
 
@@ -852,47 +902,47 @@ async function viewReports(v){
     const sn=Object.fromEntries((studs||[]).map(s=>[s.id,s.full_name]));
     const se=Object.fromEntries((sess||[]).map(s=>[s.id,s]));
     const mn=Object.fromEntries((mods||[]).map(m=>[m.id,(m.code?m.code+" ":"")+m.name]));
-    $("#repNote").textContent="Most recent 300 attendance changes (newest first).";
-    if(!log||!log.length){ body.innerHTML=`<div class="empty">No changes recorded yet. (The log starts from when the audit migration was run.)</div>`; CSV=null; return; }
-    const fmtd=ts=>{ try{ return new Date(ts).toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}); }catch(e){ return ts; } };
-    const describe=r=>{ if(r.action==="insert") return "marked "+(r.new_status||"")+(r.new_justified?" (justified)":"");
-      if(r.action==="delete") return "removed (was "+(r.old_status||"")+")";
+    $("#repNote").textContent=t("Most recent 300 attendance changes (newest first).","300 modifications de présence les plus récentes (les plus récentes d’abord).");
+    if(!log||!log.length){ body.innerHTML=`<div class="empty">${t("No changes recorded yet. (The log starts from when the audit migration was run.)","Aucune modification enregistrée pour l’instant. (Le journal démarre à l’exécution de la migration d’audit.)")}</div>`; CSV=null; return; }
+    const fmtd=ts=>{ try{ return new Date(ts).toLocaleString(LANG==="fr"?"fr-FR":"en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}); }catch(e){ return ts; } };
+    const describe=r=>{ if(r.action==="insert") return t("marked ","saisi ")+(r.new_status||"")+(r.new_justified?t(" (justified)"," (justifié)"):"");
+      if(r.action==="delete") return t("removed (was ","supprimé (était ")+(r.old_status||"")+")";
       const parts=[]; if(r.old_status!==r.new_status) parts.push((r.old_status||"?")+" \u2192 "+(r.new_status||"?"));
-      if(r.old_justified!==r.new_justified) parts.push(r.new_justified?"marked justified":"unmarked justified");
-      return parts.join(", ")||"edited"; };
-    const tbl=el(`<table><thead><tr><th>When</th><th>By</th><th>Student</th><th>Module · date</th><th>Change</th></tr></thead><tbody></tbody></table>`);
+      if(r.old_justified!==r.new_justified) parts.push(r.new_justified?t("marked justified","marqué justifié"):t("unmarked justified","justifié retiré"));
+      return parts.join(", ")||t("edited","modifié"); };
+    const tbl=el(`<table><thead><tr><th>${t("When","Quand")}</th><th>${t("By","Par")}</th><th>${t("Student","Étudiant")}</th><th>${t("Module · date","Module · date")}</th><th>${t("Change","Modification")}</th></tr></thead><tbody></tbody></table>`);
     const tb=tbl.querySelector("tbody"); const out=[["When","By","Student","Module","Session date","Change"]];
     log.forEach(r=>{ const s=se[r.session_id]; const mod=s?mn[s.module_id]||"":""; const sdate=s?s.session_date:"";
-      const who=pn[r.changed_by]||"Unknown"; const stud=sn[r.student_id]||"(removed)"; const ch=describe(r);
+      const who=pn[r.changed_by]||t("Unknown","Inconnu"); const stud=sn[r.student_id]||t("(removed)","(supprimé)"); const ch=describe(r);
       tb.appendChild(el(`<tr><td class="muted small">${esc(fmtd(r.changed_at))}</td><td>${esc(titleCase(who))}</td><td>${esc(titleCase(stud))}</td><td class="muted small">${esc(mod)}${sdate?" · "+esc(sdate):""}</td><td>${esc(ch)}</td></tr>`));
       out.push([fmtd(r.changed_at),who,stud,mod,sdate,ch]); });
     body.appendChild(tbl); CSV={name:`history_${new Date().toISOString().slice(0,10)}.csv`, rows:out};
   }
 
   function renderBackup(body){
-    $("#repNote").textContent="Download a complete snapshot of all data as one file, and keep it somewhere safe (your computer or Drive). Do this regularly.";
+    $("#repNote").textContent=t("Download a complete snapshot of all data as one file, and keep it somewhere safe (your computer or Drive). Do this regularly.","Téléchargez une copie complète de toutes les données dans un seul fichier, et conservez-la en lieu sûr (votre ordinateur ou Drive). Faites-le régulièrement.");
     body.innerHTML="";
     body.appendChild(el(`<div>
-      <p class="small">This saves <b>everything</b> — students, modules, sessions, attendance, the audit log, messages and settings — as a single dated file. If anything ever goes wrong with the database, this snapshot is your safety net.</p>
-      <div style="margin-top:12px"><button id="bkDl">Download full backup</button> <span id="bkMsg" class="muted small" style="margin-left:8px"></span></div>
+      <p class="small">${t("This saves <b>everything</b> — students, modules, sessions, attendance, the audit log, messages and settings — as a single dated file. If anything ever goes wrong with the database, this snapshot is your safety net.","Ceci enregistre <b>tout</b> — étudiants, modules, séances, présences, journal d’audit, messages et paramètres — dans un seul fichier daté. En cas de problème avec la base de données, cette copie est votre filet de sécurité.")}</p>
+      <div style="margin-top:12px"><button id="bkDl">${t("Download full backup","Télécharger la sauvegarde complète")}</button> <span id="bkMsg" class="muted small" style="margin-left:8px"></span></div>
     </div>`));
     CSV=null;
     $("#bkDl").onclick=async()=>{
-      $("#bkDl").disabled=true; $("#bkMsg").textContent="Preparing…";
+      $("#bkDl").disabled=true; $("#bkMsg").textContent=t("Preparing…","Préparation…");
       try{
         const tables=["profiles","students","modules","enrollments","sessions","attendance","attendance_log","announcements","messages","settings"];
         const dump={ app:"TAAL Attendance", generated_at:new Date().toISOString() };
         for(const t of tables){ const { data, error } = await sb.from(t).select("*").limit(100000); dump[t]= error ? {error:error.message} : (data||[]); }
         const blob=new Blob([JSON.stringify(dump,null,2)],{type:"application/json"});
         const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="taal_backup_"+new Date().toISOString().slice(0,10)+".json"; a.click();
-        $("#bkMsg").textContent="Done — saved "+a.download;
-      }catch(e){ $("#bkMsg").textContent="Error: "+(e&&e.message||e); }
+        $("#bkMsg").textContent=t("Done — saved ","Terminé — enregistré ")+a.download;
+      }catch(e){ $("#bkMsg").textContent=t("Error: ","Erreur : ")+(e&&e.message||e); }
       $("#bkDl").disabled=false;
     };
   }
 
   async function loadGaps(){
-    const body=$("#repBody"); body.innerHTML=`<div class="empty">Loading…</div>`;
+    const body=$("#repBody"); body.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
     const [{data:students},{data:modules},{data:sessions},{data:enr},{data:profs}] = await Promise.all([
       sb.from("students").select("id,year_group").eq("academic_year",selAY),
       sb.from("modules").select("*"),
@@ -918,37 +968,38 @@ async function viewReports(v){
     renderGaps(body, byTeacher, profs||[]);
   }
   function renderGaps(body, byTeacher, profs){
-    $("#repNote").textContent="Incomplete sessions (not all students marked) and modules with no session in the last 7 days.";
+    $("#repNote").textContent=t("Incomplete sessions (not all students marked) and modules with no session in the last 7 days.","Séances incomplètes (tous les étudiants ne sont pas saisis) et modules sans séance depuis 7 jours.");
     const pById=Object.fromEntries(profs.map(p=>[p.id,p]));
     const keys=Object.keys(byTeacher);
     body.innerHTML="";
-    if(!keys.length){ body.innerHTML=`<div class="empty">No marking gaps — everything is up to date.</div>`; CSV=null; return; }
+    if(!keys.length){ body.innerHTML=`<div class="empty">${t("No marking gaps — everything is up to date.","Aucune saisie manquante — tout est à jour.")}</div>`; CSV=null; return; }
     const emailable=keys.filter(k=>k!=="__none__" && pById[k] && pById[k].email);
-    body.appendChild(el(`<div class="toolbar" style="margin-bottom:6px"><span class="small muted">${keys.length} professor(s) with gaps</span><button class="sm right" id="remAll"${emailable.length?"":" disabled"}>Email reminders to all</button></div>`));
+    body.appendChild(el(`<div class="toolbar" style="margin-bottom:6px"><span class="small muted">${keys.length} ${t("professor(s) with gaps","professeur(s) avec des manques")}</span><button class="sm right" id="remAll"${emailable.length?"":" disabled"}>${t("Email reminders to all","Envoyer les rappels à tous")}</button></div>`));
     const csvRows=[["Teacher","Module","Issue","Detail"]];
-    keys.forEach(k=>{ const g=byTeacher[k]; const prof=k==="__none__"?null:pById[k]; const name=prof?(prof.full_name||prof.email):"Not linked to an account";
-      const card=el(`<div class="card" style="box-shadow:none;margin-top:10px"><div class="toolbar"><strong>${esc(titleCase(name))}</strong>${prof&&prof.email?`<button class="sm ghost right rem" data-k="${esc(k)}">Send reminder</button>`:`<span class="right small muted">link an account in Modules to email</span>`}</div><div class="gapitems"></div></div>`);
+    keys.forEach(k=>{ const g=byTeacher[k]; const prof=k==="__none__"?null:pById[k]; const name=prof?(prof.full_name||prof.email):t("Not linked to an account","Non associé à un compte");
+      const card=el(`<div class="card" style="box-shadow:none;margin-top:10px"><div class="toolbar"><strong>${esc(titleCase(name))}</strong>${prof&&prof.email?`<button class="sm ghost right rem" data-k="${esc(k)}">${t("Send reminder","Envoyer un rappel")}</button>`:`<span class="right small muted">${t("link an account in Modules to email","associez un compte dans Modules pour envoyer un e-mail")}</span>`}</div><div class="gapitems"></div></div>`);
       const list=card.querySelector(".gapitems");
       g.items.forEach(it=>{ const lbl=(it.m.code?it.m.code+" · ":"")+it.m.name;
-        it.incomplete.forEach(s=>{ list.appendChild(el(`<div class="small">• ${esc(lbl)} — ${esc(s.date)}: <b>${s.marked} of ${s.total}</b> marked</div>`)); csvRows.push([name,lbl,"incomplete session",`${s.date} (${s.marked}/${s.total})`]); });
-        if(it.overdue){ list.appendChild(el(`<div class="small">• ${esc(lbl)} — no session since <b>${esc(it.last)}</b></div>`)); csvRows.push([name,lbl,"no recent session","since "+it.last]); } });
+        it.incomplete.forEach(s=>{ list.appendChild(el(`<div class="small">• ${esc(lbl)} — ${esc(s.date)}: <b>${s.marked} ${t("of","sur")} ${s.total}</b> ${t("marked","saisis")}</div>`)); csvRows.push([name,lbl,"incomplete session",`${s.date} (${s.marked}/${s.total})`]); });
+        if(it.overdue){ list.appendChild(el(`<div class="small">• ${esc(lbl)} — ${t("no session since","aucune séance depuis")} <b>${esc(it.last)}</b></div>`)); csvRows.push([name,lbl,"no recent session","since "+it.last]); } });
       body.appendChild(card); });
     CSV={name:`marking_gaps_${selAY}_${selSem}.csv`, rows:csvRows};
     body.querySelectorAll(".rem").forEach(b=>b.onclick=()=>sendReminder(b.dataset.k, byTeacher[b.dataset.k], pById[b.dataset.k], b));
-    const ra=$("#remAll"); if(ra) ra.onclick=async()=>{ ra.disabled=true; let n=0; for(const k of emailable){ if(await sendReminder(k, byTeacher[k], pById[k], null)) n++; } ra.textContent=`Sent ${n} of ${emailable.length}`; };
+    const ra=$("#remAll"); if(ra) ra.onclick=async()=>{ ra.disabled=true; let n=0; for(const k of emailable){ if(await sendReminder(k, byTeacher[k], pById[k], null)) n++; } ra.textContent=`${t("Sent","Envoyés")} ${n} ${t("of","sur")} ${emailable.length}`; };
   }
   async function sendReminder(teacherId, g, prof, btn){
     if(!prof || !prof.email || !g) return false;
-    const body="Dear colleague,\n\nPlease complete the attendance records in the TAAL app for the following:\n\n"+
+    const fr = LANG==="fr";
+    const body=(fr?"Cher/Chère collègue,\n\nMerci de compléter les présences dans l’application TAAL pour ce qui suit :\n\n":"Dear colleague,\n\nPlease complete the attendance records in the TAAL app for the following:\n\n")+
       g.items.map(it=>{ const lbl=(it.m.code?it.m.code+" ":"")+it.m.name; const ls=[];
-        it.incomplete.forEach(s=>ls.push("- "+lbl+": session of "+s.date+" ("+s.marked+" of "+s.total+" students marked)"));
-        if(it.overdue) ls.push("- "+lbl+": no session recorded since "+it.last);
+        it.incomplete.forEach(s=>ls.push(fr?("- "+lbl+" : séance du "+s.date+" ("+s.marked+" étudiants sur "+s.total+" saisis)"):("- "+lbl+": session of "+s.date+" ("+s.marked+" of "+s.total+" students marked)")));
+        if(it.overdue) ls.push(fr?("- "+lbl+" : aucune séance enregistrée depuis le "+it.last):("- "+lbl+": no session recorded since "+it.last));
         return ls.join("\n"); }).filter(Boolean).join("\n")+
-      "\n\nOpen the app: https://izeddari.github.io/taal-attendance/\n\nThank you.";
-    if(btn){ btn.disabled=true; btn.textContent="Sending…"; }
-    const { data, error } = await sb.functions.invoke("email-professors",{ body:{ subject:"Attendance reminder - TAAL", body, ids:[teacherId] } });
+      (fr?"\n\nOuvrir l’application : https://izeddari.github.io/taal-attendance/\n\nMerci.":"\n\nOpen the app: https://izeddari.github.io/taal-attendance/\n\nThank you.");
+    if(btn){ btn.disabled=true; btn.textContent=t("Sending…","Envoi…"); }
+    const { data, error } = await sb.functions.invoke("email-professors",{ body:{ subject:(fr?"Rappel de présence - TAAL":"Attendance reminder - TAAL"), body, ids:[teacherId] } });
     const ok = !error && !(data&&data.ok===false);
-    if(btn){ btn.textContent = ok?"Sent":"Failed"; }
+    if(btn){ btn.textContent = ok?t("Sent","Envoyé"):t("Failed","Échec"); }
     return ok;
   }
 
@@ -961,9 +1012,9 @@ function dl(name, text){ const b=new Blob([text],{type:"text/csv"}); const a=doc
 
 /* ================== STUDENT LOOKUP (teachers) ================== */
 async function viewLookup(v){
-  v.innerHTML=`<div class="card"><div class="empty">Loading…</div></div>`;
+  v.innerHTML=`<div class="card"><div class="empty">${t("Loading…","Chargement…")}</div></div>`;
   const { data:myMods } = await sb.from("modules").select("*").eq("teacher_id", effId());
-  if(!myMods || !myMods.length){ v.innerHTML=`<div class="card"><h2>Student lookup</h2><div class="empty">No modules are linked to this account yet.</div></div>`; return; }
+  if(!myMods || !myMods.length){ v.innerHTML=`<div class="card"><h2>${t("Student lookup","Recherche d’étudiant")}</h2><div class="empty">${t("No modules are linked to this account yet.","Aucun module n’est associé à ce compte.")}</div></div>`; return; }
   const myIds=[...new Set(myMods.map(m=>m.id))];
   const ygs=new Set(myMods.map(m=>SEM_YEAR[m.semester]));
   const [{data:cohort},{data:enr},{data:sessions},{data:modules}] = await Promise.all([
@@ -977,34 +1028,34 @@ async function viewLookup(v){
   const sById=Object.fromEntries((sessions||[]).map(s=>[s.id,s]));
   const mById=Object.fromEntries((modules||[]).map(m=>[m.id,m]));
   v.innerHTML="";
-  v.appendChild(el(`<div class="card"><h2>Student lookup</h2>
-    <p class="muted small" style="margin:0 0 10px">A student's attendance across all their modules (${esc(AY)}). Lists students you teach.</p>
-    <label>Student</label>
-    <input id="luSearch" placeholder="Search your students…">
+  v.appendChild(el(`<div class="card"><h2>${t("Student lookup","Recherche d’étudiant")}</h2>
+    <p class="muted small" style="margin:0 0 10px">${t("A student's attendance across all their modules ("+esc(AY)+"). Lists students you teach.",(LANG==="fr"?("Présence d’un étudiant dans tous ses modules ("+esc(AY)+"). Liste les étudiants que vous enseignez."):null))}</p>
+    <label>${t("Student","Étudiant")}</label>
+    <input id="luSearch" placeholder="${t("Search your students…","Rechercher vos étudiants…")}">
     <select id="luSel" style="margin-top:6px"></select>
     <div id="luOut" style="margin-top:14px"></div></div>`));
   const fill=(qstr="")=>{ const qq=qstr.toLowerCase();
     const list=mine.filter(s=>titleCase(s.full_name).toLowerCase().includes(qq) || (s.student_code||"").includes(qq));
-    $("#luSel").innerHTML=`<option value="">— choose a student (${list.length}) —</option>`+list.map(s=>`<option value="${s.id}">${esc(titleCase(s.full_name))} (${esc(s.year_group)})</option>`).join(""); };
+    $("#luSel").innerHTML=`<option value="">${t("— choose a student ("+list.length+") —",(LANG==="fr"?("— choisir un étudiant ("+list.length+") —"):null))}</option>`+list.map(s=>`<option value="${s.id}">${esc(titleCase(s.full_name))} (${esc(s.year_group)})</option>`).join(""); };
   fill();
   $("#luSearch").oninput=e=>fill(e.target.value);
   $("#luSel").onchange=async()=>{ const sid=$("#luSel").value; const out=$("#luOut"); if(!sid){ out.innerHTML=""; return; }
-    out.innerHTML=`<div class="muted small">Loading…</div>`;
+    out.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
     const { data:att } = await sb.from("attendance").select("*").eq("student_id",sid);
     const agg={}; (att||[]).forEach(a=>{ const s=sById[a.session_id]; if(!s)return; const g=(agg[s.module_id] ||= {p:0,l:0,a:0,j:0});
       if(a.status==="present")g.p++; else if(a.status==="late")g.l++; else if(a.status==="absent"){ g.a++; if(!a.justified)g.j++; } });
     const st=mine.find(x=>x.id===sid);
     const keys=Object.keys(agg).sort((x,y)=>((mById[x]||{}).code||"").localeCompare((mById[y]||{}).code||""));
     out.innerHTML=`<div style="font-weight:600;font-size:16px;margin-bottom:8px">${esc(titleCase(st.full_name))} <span class="muted small" style="font-weight:400">${esc(st.year_group)}${st.student_code?" · "+esc(st.student_code):""}</span></div>`;
-    if(!keys.length){ out.appendChild(el(`<div class="empty">No attendance recorded yet.</div>`)); return; }
-    const tbl=el(`<table><thead><tr><th>Module</th><th>Sem</th><th>Sessions</th><th>P</th><th>L</th><th>A</th><th>Attend.</th></tr></thead><tbody></tbody></table>`);
+    if(!keys.length){ out.appendChild(el(`<div class="empty">${t("No attendance recorded yet.","Aucune présence enregistrée pour l’instant.")}</div>`)); return; }
+    const tbl=el(`<table><thead><tr><th>${t("Module","Module")}</th><th>${t("Sem","Sem")}</th><th>${t("Sessions","Séances")}</th><th>P</th><th>L</th><th>A</th><th>${t("Attend.","Prés.")}</th></tr></thead><tbody></tbody></table>`);
     const tb=tbl.querySelector("tbody"); let tp=0,tl=0,ta=0;
     keys.forEach(k=>{ const g=agg[k]; const m=mById[k]||{}; const tot=g.p+g.l+g.a; const pct=tot?Math.round((g.p+g.l)/tot*100):null; tp+=g.p;tl+=g.l;ta+=g.a;
       const risk=g.j>=RISK_THRESHOLD;
-      tb.appendChild(el(`<tr><td>${esc(m.code?m.code+" · ":"")}${esc(m.name||"?")}${risk?` <span class="pill risk">at risk</span>`:""}</td><td class="muted">${esc(m.semester||"")}</td><td>${tot}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`)); });
+      tb.appendChild(el(`<tr><td>${esc(m.code?m.code+" · ":"")}${esc(m.name||"?")}${risk?` <span class="pill risk">${t("at risk","à risque")}</span>`:""}</td><td class="muted">${esc(m.semester||"")}</td><td>${tot}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`)); });
     out.appendChild(tbl);
     const tot=tp+tl+ta; const opct=tot?Math.round((tp+tl)/tot*100):null;
-    out.appendChild(el(`<p class="small" style="margin-top:8px">Overall: <b>${opct===null?"—":opct+"%"}</b> across ${tot} marked session(s). % = (present + late) ÷ sessions.</p>`));
+    out.appendChild(el(`<p class="small" style="margin-top:8px">${t("Overall:","Global :")} <b>${opct===null?"—":opct+"%"}</b> ${t("across","sur")} ${tot} ${t("marked session(s). % = (present + late) ÷ sessions.","séance(s) saisie(s). % = (présent + retard) ÷ séances.")}</p>`));
   };
 }
 
@@ -1013,31 +1064,31 @@ async function viewStudents(v){
   const { data:students } = await sb.from("students").select("*").eq("academic_year",AY).order("year_group").order("full_name");
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
-    <h2>Students — ${esc(AY)}</h2>
-    <p class="muted small" style="margin:0 0 10px">Students added or imported here are enrolled in <b>${esc(AY)}</b>. Change the academic year at the top to manage a different year's roster.</p>
+    <h2>${t("Students","Étudiants")} — ${esc(AY)}</h2>
+    <p class="muted small" style="margin:0 0 10px">${t("Students added or imported here are enrolled in <b>"+esc(AY)+"</b>. Change the academic year at the top to manage a different year's roster.",(LANG==="fr"?("Les étudiants ajoutés ou importés ici sont inscrits en <b>"+esc(AY)+"</b>. Changez l’année universitaire en haut pour gérer la liste d’une autre année."):null))}</p>
     <div class="row">
-      <input id="sName" placeholder="Full name" style="flex:2;min-width:150px">
-      <input id="sCode" placeholder="Code" style="flex:1;min-width:90px">
+      <input id="sName" placeholder="${t("Full name","Nom complet")}" style="flex:2;min-width:150px">
+      <input id="sCode" placeholder="${t("Code","Code")}" style="flex:1;min-width:90px">
       <select id="sYear" style="flex:1;min-width:110px"><option>Year 1</option><option>Year 2</option></select>
-      <input id="sEmail" placeholder="Email (optional)" style="flex:2;min-width:150px">
-      <button class="sm" id="sAdd">Add</button>
+      <input id="sEmail" placeholder="${t("Email (optional)","E-mail (facultatif)")}" style="flex:2;min-width:150px">
+      <button class="sm" id="sAdd">${t("Add","Ajouter")}</button>
     </div>
     <div class="row" style="margin-top:8px">
-      <button class="sm ghost" id="sImport">⬆ Import CSV</button>
-      <button class="sm ghost" id="sTmpl">Download template</button>
+      <button class="sm ghost" id="sImport">⬆ ${t("Import CSV","Importer CSV")}</button>
+      <button class="sm ghost" id="sTmpl">${t("Download template","Télécharger le modèle")}</button>
       <input id="sFile" type="file" accept=".csv,text/csv" style="display:none">
-      <span class="muted small">Columns: full_name, student_code, year_group, email</span>
+      <span class="muted small">${t("Columns: full_name, student_code, year_group, email","Colonnes : full_name, student_code, year_group, email")}</span>
     </div>
     <div id="sErr"></div>
-    <table style="margin-top:14px"><thead><tr><th>Name</th><th>Code</th><th>Year</th><th>Email</th><th></th></tr></thead><tbody id="sBody"></tbody></table>
+    <table style="margin-top:14px"><thead><tr><th>${t("Name","Nom")}</th><th>${t("Code","Code")}</th><th>${t("Year","Année")}</th><th>${t("Email","E-mail")}</th><th></th></tr></thead><tbody id="sBody"></tbody></table>
   </div>`));
-  const draw=(list)=>{ const b=$("#sBody"); b.innerHTML=""; if(!list.length){b.appendChild(el(`<tr><td colspan="5"><div class="empty">No students yet.</div></td></tr>`));return;}
+  const draw=(list)=>{ const b=$("#sBody"); b.innerHTML=""; if(!list.length){b.appendChild(el(`<tr><td colspan="5"><div class="empty">${t("No students yet.","Aucun étudiant pour l’instant.")}</div></td></tr>`));return;}
     list.forEach(st=>{ const tr=el(`<tr><td>${esc(titleCase(st.full_name))}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
-      const d=el(`<button class="sm danger">Delete</button>`); d.onclick=async()=>{ if(!confirm("Delete "+st.full_name+"?"))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
+      const d=el(`<button class="sm danger">${t("Delete","Supprimer")}</button>`); d.onclick=async()=>{ if(!confirm(t("Delete "+st.full_name+"?",(LANG==="fr"?("Supprimer "+st.full_name+" ?"):null))))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
       tr.lastChild.appendChild(d); b.appendChild(tr); }); };
   draw(students);
   $("#sAdd").onclick=async()=>{
-    const full_name=$("#sName").value.trim(); if(!full_name){ $("#sErr").innerHTML=`<div class="err">Name required.</div>`; return; }
+    const full_name=$("#sName").value.trim(); if(!full_name){ $("#sErr").innerHTML=`<div class="err">${t("Name required.","Nom requis.")}</div>`; return; }
     const { error }=await sb.from("students").insert({full_name, student_code:$("#sCode").value.trim()||null, year_group:$("#sYear").value, email:$("#sEmail").value.trim()||null, academic_year:AY});
     if(error){ $("#sErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     viewStudents(v);
@@ -1066,9 +1117,9 @@ function parseCSV(text){
 }
 
 async function importStudents(file, v){
-  const se=$("#sErr"); se.innerHTML=`<div class="muted small">Reading ${esc(file.name)}…</div>`;
-  let rows; try{ rows=parseCSV(await file.text()); }catch(err){ se.innerHTML=`<div class="err">Could not read the file.</div>`; return; }
-  if(!rows.length){ se.innerHTML=`<div class="err">The file is empty.</div>`; return; }
+  const se=$("#sErr"); se.innerHTML=`<div class="muted small">${t("Reading","Lecture de")} ${esc(file.name)}…</div>`;
+  let rows; try{ rows=parseCSV(await file.text()); }catch(err){ se.innerHTML=`<div class="err">${t("Could not read the file.","Impossible de lire le fichier.")}</div>`; return; }
+  if(!rows.length){ se.innerHTML=`<div class="err">${t("The file is empty.","Le fichier est vide.")}</div>`; return; }
   const header=rows[0].map(h=>h.trim().toLowerCase());
   const find=cands=>header.findIndex(h=>cands.some(c=>h.includes(c)));
   const ni=find(["full_name","full name","name","nom","prénom","prenom","student","étudiant","etudiant"]);
@@ -1087,14 +1138,14 @@ async function importStudents(file, v){
     const email = ei>=0 ? ((cols[ei]||"").trim()||null) : null;
     out.push({ full_name:name, student_code: ci>=0 ? ((cols[ci]||"").trim()||null) : null, year_group:yg, email, academic_year:AY });
   }
-  if(!out.length){ se.innerHTML=`<div class="err">No student rows found. Make sure the first row has headers like <b>full_name, student_code, year_group</b>.</div>`; return; }
+  if(!out.length){ se.innerHTML=`<div class="err">${t("No student rows found. Make sure the first row has headers like <b>full_name, student_code, year_group</b>.","Aucune ligne d’étudiant trouvée. Vérifiez que la première ligne contient des en-têtes comme <b>full_name, student_code, year_group</b>.")}</div>`; return; }
   const { error } = await sb.from("students").insert(out);
   if(error){ se.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
-  const yearNote = yi<0 ? " All set to Year 1 (no year column found — edit any that are Year 2)." : "";
-  se.innerHTML=`<div class="ok">Imported ${out.length} student(s) into ${esc(AY)}${skipped?`, skipped ${skipped} blank row(s)`:""}.${yearNote}</div>`;
+  const yearNote = yi<0 ? t(" All set to Year 1 (no year column found — edit any that are Year 2)."," Tous mis en Year 1 (aucune colonne d’année trouvée — modifiez ceux en Year 2).") : "";
+  se.innerHTML=`<div class="ok">${t("Imported","Importé(s)")} ${out.length} ${t("student(s) into","étudiant(s) dans")} ${esc(AY)}${skipped?`, ${t("skipped","ignoré(s)")} ${skipped} ${t("blank row(s)","ligne(s) vide(s)")}`:""}.${yearNote}</div>`;
   const { data:students } = await sb.from("students").select("*").eq("academic_year",AY).order("year_group").order("full_name");
   const b=$("#sBody"); if(b){ b.innerHTML=""; students.forEach(st=>{ const tr=el(`<tr><td>${esc(titleCase(st.full_name))}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
-    const d=el(`<button class="sm danger">Delete</button>`); d.onclick=async()=>{ if(!confirm("Delete "+st.full_name+"?"))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
+    const d=el(`<button class="sm danger">${t("Delete","Supprimer")}</button>`); d.onclick=async()=>{ if(!confirm(t("Delete "+st.full_name+"?",(LANG==="fr"?("Supprimer "+st.full_name+" ?"):null))))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
     tr.lastChild.appendChild(d); b.appendChild(tr); }); }
 }
 
@@ -1107,34 +1158,34 @@ async function viewModules(v){
   const opts = staff.map(p=>`<option value="${p.id}">${esc(p.full_name||p.email)}</option>`).join("");
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
-    <h2>Modules</h2>
+    <h2>${t("Modules","Modules")}</h2>
     <div class="row">
-      <input id="mCode" placeholder="Code" style="flex:1;min-width:80px">
-      <input id="mName" placeholder="Module name" style="flex:2;min-width:150px">
+      <input id="mCode" placeholder="${t("Code","Code")}" style="flex:1;min-width:80px">
+      <input id="mName" placeholder="${t("Module name","Nom du module")}" style="flex:2;min-width:150px">
       <select id="mSem" style="flex:1"><option>S1</option><option>S2</option><option>S3</option></select>
-      <input id="mInstr" placeholder="Instructor" style="flex:2;min-width:130px">
-      <button class="sm" id="mAdd">Add</button>
+      <input id="mInstr" placeholder="${t("Instructor","Enseignant")}" style="flex:2;min-width:130px">
+      <button class="sm" id="mAdd">${t("Add","Ajouter")}</button>
     </div>
     <div id="mErr"></div>
-    <p class="muted small" style="margin:10px 0 0">"Instructor" is the name of record. "Can mark" links a signed-in account allowed to take attendance for the module — set it once that professor has an account, and change it anytime the module changes hands.</p>
-    <table style="margin-top:10px"><thead><tr><th>Sem</th><th>Code</th><th>Module</th><th>Instructor</th><th>Can mark (account)</th><th></th></tr></thead><tbody id="mBody"></tbody></table>
+    <p class="muted small" style="margin:10px 0 0">${t("\"Instructor\" is the name of record. \"Can mark\" links a signed-in account allowed to take attendance for the module — set it once that professor has an account, and change it anytime the module changes hands.","« Enseignant » est le nom officiel. « Peut saisir » associe un compte autorisé à saisir les présences du module — définissez-le une fois que le professeur a un compte, et modifiez-le chaque fois que le module change de main.")}</p>
+    <table style="margin-top:10px"><thead><tr><th>${t("Sem","Sem")}</th><th>${t("Code","Code")}</th><th>${t("Module","Module")}</th><th>${t("Instructor","Enseignant")}</th><th>${t("Can mark (account)","Peut saisir (compte)")}</th><th></th></tr></thead><tbody id="mBody"></tbody></table>
   </div>`));
   const b=$("#mBody"); b.innerHTML="";
-  if(!modules.length) b.appendChild(el(`<tr><td colspan="6"><div class="empty">No modules yet.</div></td></tr>`));
+  if(!modules.length) b.appendChild(el(`<tr><td colspan="6"><div class="empty">${t("No modules yet.","Aucun module pour l’instant.")}</div></td></tr>`));
   modules.forEach(m=>{
     const tr=el(`<tr><td>${esc(m.semester)}</td><td class="muted">${esc(m.code||"—")}</td><td>${esc(m.name)}</td><td></td><td></td><td></td></tr>`);
     const iname=el(`<input class="sm" value="${esc(m.teacher_name||"")}" style="min-width:120px">`);
     iname.onchange=async()=>{ await sb.from("modules").update({teacher_name:iname.value.trim()||null}).eq("id",m.id); };
     tr.children[3].appendChild(iname);
-    const tsel=el(`<select class="sm"><option value="">— none —</option>${opts}</select>`);
+    const tsel=el(`<select class="sm"><option value="">${t("— none —","— aucun —")}</option>${opts}</select>`);
     tsel.value=m.teacher_id||""; tsel.onchange=async()=>{ const {error}=await sb.from("modules").update({teacher_id:tsel.value||null}).eq("id",m.id); if(error)alert(error.message); };
     tr.children[4].appendChild(tsel);
-    const d=el(`<button class="sm danger">Del</button>`); d.onclick=async()=>{ if(!confirm("Delete module "+m.name+"? This removes its sessions and attendance."))return; await sb.from("modules").delete().eq("id",m.id); viewModules(v); };
+    const d=el(`<button class="sm danger">${t("Del","Suppr")}</button>`); d.onclick=async()=>{ if(!confirm(t("Delete module "+m.name+"? This removes its sessions and attendance.",(LANG==="fr"?("Supprimer le module "+m.name+" ? Cela supprime ses séances et ses présences."):null))))return; await sb.from("modules").delete().eq("id",m.id); viewModules(v); };
     tr.children[5].appendChild(d);
     b.appendChild(tr);
   });
   $("#mAdd").onclick=async()=>{
-    const name=$("#mName").value.trim(); if(!name){ $("#mErr").innerHTML=`<div class="err">Name required.</div>`; return; }
+    const name=$("#mName").value.trim(); if(!name){ $("#mErr").innerHTML=`<div class="err">${t("Name required.","Nom requis.")}</div>`; return; }
     const { error }=await sb.from("modules").insert({name, code:$("#mCode").value.trim()||null, semester:$("#mSem").value, teacher_name:$("#mInstr").value.trim()||null});
     if(error){ $("#mErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     viewModules(v);
@@ -1147,9 +1198,9 @@ async function viewStaff(v){
   v.innerHTML="";
   if(error) return v.innerHTML=`<div class="card err">${esc(error.message)}</div>`;
   v.appendChild(el(`<div class="card">
-    <h2>Professors</h2>
-    <p class="muted small">Accounts are created in Supabase (Authentication → Users). Each person appears here after their first sign-in. You can set names and roles.</p>
-    <table><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody id="pBody"></tbody></table>
+    <h2>${t("Professors","Professeurs")}</h2>
+    <p class="muted small">${t("Accounts are created in Supabase (Authentication → Users). Each person appears here after their first sign-in. You can set names and roles.","Les comptes sont créés dans Supabase (Authentication → Users). Chaque personne apparaît ici après sa première connexion. Vous pouvez définir les noms et les rôles.")}</p>
+    <table><thead><tr><th>${t("Name","Nom")}</th><th>${t("Email","E-mail")}</th><th>${t("Role","Rôle")}</th></tr></thead><tbody id="pBody"></tbody></table>
   </div>`));
   const b=$("#pBody");
   staff.forEach(p=>{
@@ -1157,12 +1208,12 @@ async function viewStaff(v){
     const name=el(`<input class="sm" value="${esc(p.full_name||"")}" style="min-width:140px">`);
     name.onchange=async()=>{ await sb.from("profiles").update({full_name:name.value.trim()}).eq("id",p.id); };
     tr.children[0].appendChild(name);
-    const role=el(`<select class="sm"><option value="teacher">teacher</option><option value="coordinator">coordinator</option></select>`);
+    const role=el(`<select class="sm"><option value="teacher">${t("teacher","enseignant")}</option><option value="coordinator">${t("coordinator","coordinateur")}</option></select>`);
     role.value=p.role; role.onchange=async()=>{ const {error}=await sb.from("profiles").update({role:role.value}).eq("id",p.id); if(error){alert(error.message);role.value=p.role;} };
     tr.children[2].appendChild(role);
     b.appendChild(tr);
   });
-  if(!staff.length) b.appendChild(el(`<tr><td colspan="3"><div class="empty">No one has signed in yet.</div></td></tr>`));
+  if(!staff.length) b.appendChild(el(`<tr><td colspan="3"><div class="empty">${t("No one has signed in yet.","Personne ne s’est encore connecté.")}</div></td></tr>`));
 }
 
 /* ====================== CALENDAR ====================== */
@@ -1170,31 +1221,31 @@ async function viewCalendar(v){
   const { data:kd } = await sb.from("key_dates").select("*").eq("academic_year",AY).order("date");
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
-    <h2>Academic calendar — ${esc(AY)}</h2>
-    <p class="muted small" style="margin:0 0 10px">Key dates and deadlines. Upcoming ones (next 30 days) appear on each professor's Mark attendance page.</p>
+    <h2>${t("Academic calendar","Calendrier universitaire")} — ${esc(AY)}</h2>
+    <p class="muted small" style="margin:0 0 10px">${t("Key dates and deadlines. Upcoming ones (next 30 days) appear on each professor's Mark attendance page.","Dates clés et échéances. Celles à venir (30 prochains jours) apparaissent sur la page Saisir les présences de chaque professeur.")}</p>
     <div class="row">
-      <input id="kdLabel" placeholder="Label (e.g. Final grades due)" style="flex:2;min-width:180px">
-      <select id="kdSem" style="flex:1;min-width:110px"><option>General</option><option>S1</option><option>S2</option><option>S3</option></select>
+      <input id="kdLabel" placeholder="${t("Label (e.g. Final grades due)","Intitulé (ex. Remise des notes finales)")}" style="flex:2;min-width:180px">
+      <select id="kdSem" style="flex:1;min-width:110px"><option value="General">${t("General","Général")}</option><option>S1</option><option>S2</option><option>S3</option></select>
       <input id="kdDate" type="date" style="flex:1;min-width:150px">
-      <button class="sm" id="kdAdd">Add</button>
+      <button class="sm" id="kdAdd">${t("Add","Ajouter")}</button>
     </div>
     <div id="kdErr"></div>
-    <table style="margin-top:14px"><thead><tr><th>Date</th><th>Label</th><th>Scope</th><th></th></tr></thead><tbody id="kdBody"></tbody></table>
+    <table style="margin-top:14px"><thead><tr><th>${t("Date","Date")}</th><th>${t("Label","Intitulé")}</th><th>${t("Scope","Portée")}</th><th></th></tr></thead><tbody id="kdBody"></tbody></table>
   </div>`));
   const b=$("#kdBody");
-  if(!kd||!kd.length) b.appendChild(el(`<tr><td colspan="4"><div class="empty">No dates yet.</div></td></tr>`));
-  (kd||[]).forEach(d=>{ const tr=el(`<tr><td>${esc(d.date)}</td><td>${esc(d.label)}</td><td class="muted">${esc(d.semester||"General")}</td><td></td></tr>`);
-    const del=el(`<button class="sm danger">Delete</button>`); del.onclick=async()=>{ if(!confirm("Delete \""+d.label+"\"?"))return; await sb.from("key_dates").delete().eq("id",d.id); viewCalendar(v); };
+  if(!kd||!kd.length) b.appendChild(el(`<tr><td colspan="4"><div class="empty">${t("No dates yet.","Aucune date pour l’instant.")}</div></td></tr>`));
+  (kd||[]).forEach(d=>{ const tr=el(`<tr><td>${esc(d.date)}</td><td>${esc(d.label)}</td><td class="muted">${esc(d.semester==="General"?t("General","Général"):(d.semester||t("General","Général")))}</td><td></td></tr>`);
+    const del=el(`<button class="sm danger">${t("Delete","Supprimer")}</button>`); del.onclick=async()=>{ if(!confirm(t('Delete "'+d.label+'"?',(LANG==="fr"?('Supprimer « '+d.label+' » ?'):null))))return; await sb.from("key_dates").delete().eq("id",d.id); viewCalendar(v); };
     tr.lastChild.appendChild(del); b.appendChild(tr); });
   $("#kdAdd").onclick=async()=>{ const label=$("#kdLabel").value.trim(), date=$("#kdDate").value, semester=$("#kdSem").value;
-    if(!label||!date){ $("#kdErr").innerHTML=`<div class="err">Label and date are required.</div>`; return; }
+    if(!label||!date){ $("#kdErr").innerHTML=`<div class="err">${t("Label and date are required.","L’intitulé et la date sont requis.")}</div>`; return; }
     const { error }=await sb.from("key_dates").insert({academic_year:AY, semester, label, date});
     if(error){ $("#kdErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     viewCalendar(v); };
 }
 
 /* ====================== MESSAGES ====================== */
-function fmt(ts){ try{ return new Date(ts).toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"}); }catch(e){ return ts; } }
+function fmt(ts){ try{ return new Date(ts).toLocaleDateString(LANG==="fr"?"fr-FR":"en-GB",{day:"2-digit",month:"short",year:"numeric"}); }catch(e){ return ts; } }
 const taStyle = "flex:1;min-width:200px;min-height:60px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit";
 async function viewMessages(v){
   const isCo = effCoord();
@@ -1211,121 +1262,124 @@ async function viewMessages(v){
   v.innerHTML="";
 
   // ---- Announcements ----
-  const annCard = el(`<div class="card"><h2>Announcements</h2><div id="annArea"></div><div id="annList" style="margin-top:12px"></div></div>`);
+  const annCard = el(`<div class="card"><h2>${t("Announcements","Annonces")}</h2><div id="annArea"></div><div id="annList" style="margin-top:12px"></div></div>`);
   v.appendChild(annCard);
   if(isCo){
     $("#annArea").appendChild(el(`<div class="row">
-      <textarea id="annBody" placeholder="Post a notice to all professors…" style="${taStyle}"></textarea>
-      <button class="sm" id="annPost">Post</button></div>`));
+      <textarea id="annBody" placeholder="${t("Post a notice to all professors…","Publier un avis à tous les professeurs…")}" style="${taStyle}"></textarea>
+      <button class="sm" id="annPost">${t("Post","Publier")}</button></div>`));
     $("#annPost").onclick=async()=>{ const body=$("#annBody").value.trim(); if(!body)return;
       const { error }=await sb.from("announcements").insert({body, created_by:ME.id}); if(error)return alert(error.message); viewMessages(v); };
   }
   const al=$("#annList");
-  if(!anns.length) al.appendChild(el(`<div class="empty">No announcements yet.</div>`));
+  if(!anns.length) al.appendChild(el(`<div class="empty">${t("No announcements yet.","Aucune annonce pour l’instant.")}</div>`));
   anns.forEach(a=>{
     const row=el(`<div style="border-top:1px solid var(--line);padding:10px 0"><div>${esc(a.body).replace(/\n/g,"<br>")}</div><div class="muted small" style="margin-top:4px">${fmt(a.created_at)}</div></div>`);
-    if(isCo){ const d=el(`<button class="sm danger" style="margin-top:6px">Delete</button>`); d.onclick=async()=>{ if(!confirm("Delete this announcement?"))return; await sb.from("announcements").delete().eq("id",a.id); viewMessages(v); }; row.appendChild(d); }
+    if(isCo){ const d=el(`<button class="sm danger" style="margin-top:6px">${t("Delete","Supprimer")}</button>`); d.onclick=async()=>{ if(!confirm(t("Delete this announcement?","Supprimer cette annonce ?")))return; await sb.from("announcements").delete().eq("id",a.id); viewMessages(v); }; row.appendChild(d); }
     al.appendChild(row);
   });
 
   // ---- Messages ----
   if(isCo){
     const recips = profiles.filter(p=>p.email);
-    const mailCard=el(`<div class="card"><h2>Email professors</h2>
-      <p class="muted small" style="margin:0 0 10px">Tick who to email — it sends as BCC, so recipients don't see each other's addresses.</p>
-      <label>Recipients</label>
-      <div style="margin:4px 0 6px"><label class="small"><input type="checkbox" id="mailAll" style="width:auto;margin-right:8px">Select all</label></div>
+    const mailCard=el(`<div class="card"><h2>${t("Email professors","Écrire aux professeurs")}</h2>
+      <p class="muted small" style="margin:0 0 10px">${t("Tick who to email — it sends an individual email to each, so recipients don't see each other's addresses.","Cochez les destinataires — un e-mail individuel est envoyé à chacun, les destinataires ne voient pas les adresses des autres.")}</p>
+      <label>${t("Recipients","Destinataires")}</label>
+      <div style="margin:4px 0 6px"><label class="small"><input type="checkbox" id="mailAll" style="width:auto;margin-right:8px">${t("Select all","Tout sélectionner")}</label></div>
       <div id="mailList" style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px"></div>
-      <label>Subject</label><input id="mailSubj">
-      <label>Message</label><textarea id="mailBody" style="width:100%;min-height:120px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit"></textarea>
+      <label>${t("Subject","Objet")}</label><input id="mailSubj">
+      <label>${t("Message","Message")}</label><textarea id="mailBody" style="width:100%;min-height:120px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit"></textarea>
       <div id="mailMsg" style="margin-top:8px"></div>
-      <div style="margin-top:12px"><button id="mailSend">Send email</button></div></div>`);
+      <div style="margin-top:12px"><button id="mailSend">${t("Send email","Envoyer l’e-mail")}</button></div></div>`);
     v.appendChild(mailCard);
     const mlst=$("#mailList");
-    if(!recips.length) mlst.innerHTML=`<div class="muted small">No professors with accounts yet.</div>`;
+    if(!recips.length) mlst.innerHTML=`<div class="muted small">${t("No professors with accounts yet.","Aucun professeur avec un compte pour l’instant.")}</div>`;
     recips.forEach(p=>mlst.appendChild(el(`<label style="display:block;padding:3px 0"><input type="checkbox" class="mrcp" value="${p.id}" style="width:auto;margin-right:8px">${esc(p.full_name||p.email)} <span class="muted small">${esc(p.email)}</span></label>`)));
     $("#mailAll").onchange=e=>mlst.querySelectorAll(".mrcp").forEach(c=>c.checked=e.target.checked);
     $("#mailSend").onclick=async()=>{
       const ids=[...mlst.querySelectorAll(".mrcp:checked")].map(c=>c.value);
       const subject=$("#mailSubj").value.trim(), bodytext=$("#mailBody").value.trim();
-      if(!ids.length){ $("#mailMsg").innerHTML=`<div class="err">Select at least one recipient.</div>`; return; }
-      if(!subject||!bodytext){ $("#mailMsg").innerHTML=`<div class="err">Subject and message are required.</div>`; return; }
-      $("#mailSend").disabled=true; $("#mailMsg").innerHTML=`<div class="muted small">Sending…</div>`;
+      if(!ids.length){ $("#mailMsg").innerHTML=`<div class="err">${t("Select at least one recipient.","Sélectionnez au moins un destinataire.")}</div>`; return; }
+      if(!subject||!bodytext){ $("#mailMsg").innerHTML=`<div class="err">${t("Subject and message are required.","L’objet et le message sont requis.")}</div>`; return; }
+      $("#mailSend").disabled=true; $("#mailMsg").innerHTML=`<div class="muted small">${t("Sending…","Envoi…")}</div>`;
       const { data, error } = await sb.functions.invoke("email-professors",{ body:{ subject, body:bodytext, ids } });
       $("#mailSend").disabled=false;
-      if(error || (data && data.ok===false)){ $("#mailMsg").innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||"Send failed")}</div>`; return; }
-      $("#mailMsg").innerHTML=`<div class="ok">Sent to ${(data&&data.sent)||ids.length} professor(s).</div>`;
+      if(error || (data && data.ok===false)){ $("#mailMsg").innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||t("Send failed","Échec de l’envoi"))}</div>`; return; }
+      $("#mailMsg").innerHTML=`<div class="ok">${t("Sent to","Envoyé à")} ${(data&&data.sent)||ids.length} ${t("professor(s).","professeur(s).")}</div>`;
       $("#mailSubj").value=""; $("#mailBody").value=""; mlst.querySelectorAll(".mrcp").forEach(c=>c.checked=false); $("#mailAll").checked=false;
     };
 
-    const stuCard=el(`<div class="card"><h2>Email students</h2>
-      <p class="muted small" style="margin:0 0 10px">Sends an individual email to the chosen recipients (academic year ${esc(AY)}). Plain text is safest.</p>
-      <label>Send to</label>
+    const stuCard=el(`<div class="card"><h2>${t("Email students","Écrire aux étudiants")}</h2>
+      <p class="muted small" style="margin:0 0 10px">${t("Sends an individual email to the chosen recipients (academic year "+esc(AY)+"). Plain text is safest.",(LANG==="fr"?("Envoie un e-mail individuel aux destinataires choisis (année universitaire "+esc(AY)+"). Le texte simple est le plus sûr."):null))}</p>
+      <label>${t("Send to","Envoyer à")}</label>
       <select id="stuScope">
-        <option value="Year 1">All Year 1</option>
-        <option value="Year 2">All Year 2</option>
-        <option value="all">All students</option>
-        <option value="atrisk">At-risk (unjustified ≥ ${RISK_THRESHOLD})</option>
-        <option value="pick">Choose specific students…</option>
+        <option value="Year 1">${t("All Year 1","Tous les Year 1")}</option>
+        <option value="Year 2">${t("All Year 2","Tous les Year 2")}</option>
+        <option value="all">${t("All students","Tous les étudiants")}</option>
+        <option value="atrisk">${t("At-risk (unjustified ≥ "+RISK_THRESHOLD+")",(LANG==="fr"?("À risque (injustifiées ≥ "+RISK_THRESHOLD+")"):null))}</option>
+        <option value="pick">${t("Choose specific students…","Choisir des étudiants précis…")}</option>
       </select>
       <div id="stuPick" style="display:none;margin-top:8px">
-        <input id="stuSearch" placeholder="Search students by name or email…">
+        <input id="stuSearch" placeholder="${t("Search students by name or email…","Rechercher des étudiants par nom ou e-mail…")}">
         <div id="stuList" style="max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px;margin-top:6px"></div>
       </div>
-      <label>Subject</label><input id="stuSubj">
-      <label>Message</label><textarea id="stuBody" style="width:100%;min-height:120px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit"></textarea>
+      <label>${t("Subject","Objet")}</label><input id="stuSubj">
+      <label>${t("Message","Message")}</label><textarea id="stuBody" style="width:100%;min-height:120px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit"></textarea>
       <div id="stuMsg" style="margin-top:8px"></div>
-      <div style="margin-top:12px"><button id="stuSend">Send to students</button></div></div>`);
+      <div style="margin-top:12px"><button id="stuSend">${t("Send to students","Envoyer aux étudiants")}</button></div></div>`);
     v.appendChild(stuCard);
     const slist=$("#stuList");
-    if(!students.length) slist.innerHTML=`<div class="muted small">No students with an email in ${esc(AY)}.</div>`;
+    if(!students.length) slist.innerHTML=`<div class="muted small">${t("No students with an email in "+esc(AY)+".",(LANG==="fr"?("Aucun étudiant avec un e-mail en "+esc(AY)+"."):null))}</div>`;
     students.forEach(s=>slist.appendChild(el(`<label class="srow" style="display:block;padding:3px 0"><input type="checkbox" class="srcp" value="${s.id}" style="width:auto;margin-right:8px">${esc(titleCase(s.full_name))} <span class="muted small">${esc(s.year_group)} · ${esc(s.email)}</span></label>`)));
     $("#stuScope").onchange=()=>{ $("#stuPick").style.display = $("#stuScope").value==="pick" ? "block" : "none"; };
     $("#stuSearch").oninput=e=>{ const qq=e.target.value.toLowerCase(); slist.querySelectorAll(".srow").forEach(r=>{ r.style.display = r.textContent.toLowerCase().includes(qq) ? "block" : "none"; }); };
-    const scopeLabel={"Year 1":"all Year 1","Year 2":"all Year 2","all":"all","atrisk":"at-risk","pick":"the selected"};
+    const scopeLabel=LANG==="fr"
+      ? {"Year 1":"tous les Year 1","Year 2":"tous les Year 2","all":"tous les","atrisk":"à risque","pick":"les étudiants sélectionnés"}
+      : {"Year 1":"all Year 1","Year 2":"all Year 2","all":"all","atrisk":"at-risk","pick":"the selected"};
     $("#stuSend").onclick=async()=>{
       const scope=$("#stuScope").value, subject=$("#stuSubj").value.trim(), bodytext=$("#stuBody").value.trim();
-      if(!subject||!bodytext){ $("#stuMsg").innerHTML=`<div class="err">Subject and message are required.</div>`; return; }
+      if(!subject||!bodytext){ $("#stuMsg").innerHTML=`<div class="err">${t("Subject and message are required.","L’objet et le message sont requis.")}</div>`; return; }
       let ids=null;
-      if(scope==="pick"){ ids=[...slist.querySelectorAll(".srcp:checked")].map(c=>c.value); if(!ids.length){ $("#stuMsg").innerHTML=`<div class="err">Select at least one student.</div>`; return; } }
-      if(!confirm("Send this email to "+scopeLabel[scope]+" students?")) return;
-      $("#stuSend").disabled=true; $("#stuMsg").innerHTML=`<div class="muted small">Sending…</div>`;
+      if(scope==="pick"){ ids=[...slist.querySelectorAll(".srcp:checked")].map(c=>c.value); if(!ids.length){ $("#stuMsg").innerHTML=`<div class="err">${t("Select at least one student.","Sélectionnez au moins un étudiant.")}</div>`; return; } }
+      if(!confirm(LANG==="fr"?("Envoyer cet e-mail à "+scopeLabel[scope]+" étudiants ?"):("Send this email to "+scopeLabel[scope]+" students?"))) return;
+      $("#stuSend").disabled=true; $("#stuMsg").innerHTML=`<div class="muted small">${t("Sending…","Envoi…")}</div>`;
       const payload={ subject, body:bodytext, scope, academicYear:AY, threshold:RISK_THRESHOLD };
       if(ids) payload.ids=ids;
       const { data, error } = await sb.functions.invoke("email-students",{ body:payload });
       $("#stuSend").disabled=false;
-      if(error || (data && data.ok===false)){ $("#stuMsg").innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||"Send failed")}</div>`; return; }
-      $("#stuMsg").innerHTML=`<div class="ok">Sent to ${(data&&data.sent)||0} student(s).</div>`;
+      if(error || (data && data.ok===false)){ $("#stuMsg").innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||t("Send failed","Échec de l’envoi"))}</div>`; return; }
+      $("#stuMsg").innerHTML=`<div class="ok">${t("Sent to","Envoyé à")} ${(data&&data.sent)||0} ${t("student(s).","étudiant(s).")}</div>`;
       $("#stuSubj").value=""; $("#stuBody").value=""; slist.querySelectorAll(".srcp").forEach(c=>c.checked=false);
     };
 
-    const inbox=el(`<div class="card"><h2>Messages from professors</h2><div id="mList"></div></div>`);
+    const inbox=el(`<div class="card"><h2>${t("Messages from professors","Messages des professeurs")}</h2><div id="mList"></div></div>`);
     v.appendChild(inbox);
     const ml=inbox.querySelector("#mList");
-    if(!msgs.length) ml.appendChild(el(`<div class="empty">No messages.</div>`));
+    if(!msgs.length) ml.appendChild(el(`<div class="empty">${t("No messages.","Aucun message.")}</div>`));
     const section=(list,label)=>{ if(!list.length)return; ml.appendChild(el(`<h3>${label}</h3>`));
       list.forEach(m=>{ const row=el(`<div style="border-top:1px solid var(--line);padding:10px 0">
-          <div><strong>${esc(nameById[m.sender_id]||"Unknown")}</strong> <span class="muted small">${fmt(m.created_at)}</span></div>
+          <div><strong>${esc(nameById[m.sender_id]||t("Unknown","Inconnu"))}</strong> <span class="muted small">${fmt(m.created_at)}</span></div>
           <div style="margin-top:3px">${esc(m.body).replace(/\n/g,"<br>")}</div></div>`);
-        if(!m.resolved){ const b=el(`<button class="sm ghost" style="margin-top:6px">Mark resolved</button>`); b.onclick=async()=>{ await sb.from("messages").update({resolved:true}).eq("id",m.id); viewMessages(v); }; row.appendChild(b); }
-        else { const d=el(`<button class="sm danger" style="margin-top:6px">Delete</button>`); d.onclick=async()=>{ await sb.from("messages").delete().eq("id",m.id); viewMessages(v); }; row.appendChild(d); }
+        if(!m.resolved){ const b=el(`<button class="sm ghost" style="margin-top:6px">${t("Mark resolved","Marquer comme traité")}</button>`); b.onclick=async()=>{ await sb.from("messages").update({resolved:true}).eq("id",m.id); viewMessages(v); }; row.appendChild(b); }
+        else { const d=el(`<button class="sm danger" style="margin-top:6px">${t("Delete","Supprimer")}</button>`); d.onclick=async()=>{ await sb.from("messages").delete().eq("id",m.id); viewMessages(v); }; row.appendChild(d); }
         ml.appendChild(row); }); };
-    section(msgs.filter(m=>!m.resolved),"New");
-    section(msgs.filter(m=>m.resolved),"Resolved");
+    section(msgs.filter(m=>!m.resolved),t("New","Nouveaux"));
+    section(msgs.filter(m=>m.resolved),t("Resolved","Traités"));
   } else {
-    const box=el(`<div class="card"><h2>Message the coordinator</h2>
-      <div class="row"><textarea id="msgBody" placeholder="e.g. please add a repeater to my module, or report an issue…" style="${taStyle}"></textarea>
-      <button class="sm" id="msgSend">Send</button></div>
+    const box=el(`<div class="card"><h2>${t("Message the coordinator","Écrire au coordinateur")}</h2>
+      <div class="row"><textarea id="msgBody" placeholder="${t("e.g. please add a repeater to my module, or report an issue…","ex. merci d’ajouter un redoublant à mon module, ou signaler un problème…")}" style="${taStyle}"></textarea>
+      <button class="sm" id="msgSend">${t("Send","Envoyer")}</button></div>
       <div id="myMsgs" style="margin-top:12px"></div></div>`);
     v.appendChild(box);
     $("#msgSend").onclick=async()=>{ const body=$("#msgBody").value.trim(); if(!body)return;
       const { error }=await sb.from("messages").insert({body, sender_id:ME.id}); if(error)return alert(error.message); viewMessages(v); };
     const mm=$("#myMsgs");
-    if(!msgs.length) mm.appendChild(el(`<div class="empty">You haven't sent any messages yet.</div>`));
-    msgs.forEach(m=>mm.appendChild(el(`<div style="border-top:1px solid var(--line);padding:10px 0"><div>${esc(m.body).replace(/\n/g,"<br>")}</div><div class="muted small" style="margin-top:4px">${fmt(m.created_at)} · ${m.resolved?"resolved":"sent"}</div></div>`)));
+    if(!msgs.length) mm.appendChild(el(`<div class="empty">${t("You haven't sent any messages yet.","Vous n’avez pas encore envoyé de message.")}</div>`));
+    msgs.forEach(m=>mm.appendChild(el(`<div style="border-top:1px solid var(--line);padding:10px 0"><div>${esc(m.body).replace(/\n/g,"<br>")}</div><div class="muted small" style="margin-top:4px">${fmt(m.created_at)} · ${m.resolved?t("resolved","traité"):t("sent","envoyé")}</div></div>`)));
   }
 }
 
+document.documentElement.lang = LANG;
 if("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catch(()=>{}); }
 boot();
 </script>
