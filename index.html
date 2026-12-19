@@ -384,13 +384,38 @@ function go(key, btn){
 }
 
 /* =================== MARK ATTENDANCE =================== */
+/* Build {S1:{start,end},...} from key dates (ignores entries with no date) */
+function semWindows(kds){ const w={}; (kds||[]).forEach(d=>{ if(!d.date||!d.semester||d.semester==="General")return;
+  if(d.kind==="semester_start"){ (w[d.semester] ||= {}).start=d.date; }
+  else if(d.kind==="semester_end"){ (w[d.semester] ||= {}).end=d.date; } }); return w; }
+/* A module's semester is "active" today if no window is known, or today is within it */
+function semActive(win, semester){ const w=win[semester]; if(!w) return true; const today=new Date().toISOString().slice(0,10);
+  if(w.start && today<w.start) return false; if(w.end && today>w.end) return false; return true; }
+/* Build exam periods {midterm:[{start,end,sem}],final:[...],makeup:[...]} from *_start/*_end key dates */
+function examPeriods(kds){
+  const tmp={}; // key: type|scope -> {start,end}
+  (kds||[]).forEach(d=>{ if(!d.date) return; const m=/^(midterm|final|makeup)_(start|end)$/.exec(d.kind); if(!m) return;
+    const key=m[1]+"|"+(d.semester||"General"); (tmp[key] ||= {sem:(d.semester||"General")})[m[2]]=d.date; });
+  const out={midterm:[],final:[],makeup:[]};
+  Object.keys(tmp).forEach(k=>{ const type=k.split("|")[0]; const r=tmp[k]; if(r.start||r.end) out[type].push(r); });
+  return out;
+}
+/* Does date ds (for module semester se) fall in a period of the given type? General scope matches any semester. */
+function examPeriodHit(periods, type, ds, se){
+  return (periods[type]||[]).some(r=>{ if(r.sem!=="General" && r.sem!==se) return false;
+    if(r.start && ds<r.start) return false; if(r.end && ds>r.end) return false; return !!(r.start||r.end); });
+}
+const EXAM_TOPIC={midterm:"Evaluation: Midterm",final:"Evaluation: Final",makeup:"Evaluation: Make-up exam"};
+
 async function gapsForModules(mods){
   const ids=(mods||[]).map(m=>m.id); if(!ids.length) return [];
-  const [{data:students},{data:sessions},{data:enr}] = await Promise.all([
+  const [{data:students},{data:sessions},{data:enr},{data:kds}] = await Promise.all([
     sb.from("students").select("id,year_group").eq("academic_year",AY),
     sb.from("sessions").select("id,module_id,session_date").eq("academic_year",AY).in("module_id",ids),
-    sb.from("enrollments").select("student_id,module_id").eq("academic_year",AY).in("module_id",ids)
+    sb.from("enrollments").select("student_id,module_id").eq("academic_year",AY).in("module_id",ids),
+    sb.from("key_dates").select("semester,kind,date").eq("academic_year",AY)
   ]);
+  const win=semWindows(kds);
   let att=[]; const sids=(sessions||[]).map(s=>s.id);
   if(sids.length){ const {data}=await sb.from("attendance").select("session_id,student_id").in("session_id",sids); att=data||[]; }
   const cohort={}; (students||[]).forEach(st=>{ cohort[st.year_group]=(cohort[st.year_group]||0)+1; });
@@ -402,6 +427,7 @@ async function gapsForModules(mods){
   mods.forEach(m=>{ const size=rsize(m); const mss=(byMod[m.id]||[]).slice().sort((a,b)=>a.session_date.localeCompare(b.session_date));
     const incomplete=[]; mss.forEach(s=>{ const mk=(marked[s.id]||new Set()).size; if(mk<size) incomplete.push({date:s.session_date,marked:mk,total:size}); });
     let overdue=false,last=null; if(mss.length){ last=mss[mss.length-1].session_date; overdue=(now-new Date(last+"T00:00:00").getTime())/86400000>7; }
+    if(overdue && !semActive(win, m.semester)) overdue=false;   // don't flag "no recent session" outside the semester window
     if(incomplete.length||overdue) items.push({m,incomplete,overdue,last});
   });
   return items;
@@ -414,6 +440,8 @@ async function viewMark(v){
   if(error) return v.innerHTML=`<div class="card err">${esc(error.message)}</div>`;
   if(!mods.length) return v.innerHTML=`<div class="card"><div class="empty">${effCoord()?t("No modules yet — add them in the Modules tab.","Aucun module pour l’instant — ajoutez-les dans l’onglet Modules."):t("No modules are linked to this account yet. Ask the coordinator to set it in a module's \u201cCan mark\u201d column.","Aucun module n’est associé à ce compte. Demandez au coordinateur de le définir dans la colonne « Peut saisir » du module.")}</div></div>`;
   CACHE.mods = Object.fromEntries(mods.map(m=>[m.id,m]));
+  { const { data:kds } = await sb.from("key_dates").select("*").eq("academic_year",AY);
+    CACHE.keyDates = kds||[]; CACHE.semWin = semWindows(kds); CACHE.examPeriods = examPeriods(kds); }
   const sems = ["S1","S2","S3"].filter(s=>mods.some(m=>m.semester===s));
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
@@ -445,15 +473,17 @@ async function viewMark(v){
       it.incomplete.forEach(s=>{ const a=el(`<div class="small" style="cursor:pointer;color:var(--brand)">\u2022 ${esc(lbl)} \u2014 ${esc(s.date)} (${s.marked}/${s.total} ${t("marked","saisis")})</div>`); a.onclick=()=>jumpTo(it.m); box.appendChild(a); });
       if(it.overdue){ const a=el(`<div class="small" style="cursor:pointer;color:var(--brand)">\u2022 ${esc(lbl)} \u2014 ${t("no session in the last week (since","aucune séance depuis une semaine (depuis le")} ${esc(it.last)})</div>`); a.onclick=()=>jumpTo(it.m); box.appendChild(a); } });
     gb.appendChild(box); });
-  if(!effCoord()) sb.from("key_dates").select("*").eq("academic_year",AY).then(({data})=>{
-    const db=$("#dateBanner"); if(!db||!data) return;
-    const today=new Date(); today.setHours(0,0,0,0);
-    const soon=data.map(d=>({...d,dt:new Date(d.date+"T00:00:00")})).filter(d=>{ const diff=(d.dt-today)/86400000; return diff>=0&&diff<=30; }).sort((a,b)=>a.date.localeCompare(b.date));
-    if(!soon.length) return;
-    const box=el(`<div class="note" style="margin:4px 0 0"><div style="font-weight:600;color:var(--brand-d);margin-bottom:4px">${t("Upcoming dates","Dates à venir")}</div></div>`);
-    soon.forEach(d=>{ const diff=Math.round((d.dt-today)/86400000); const when=diff===0?t("today","aujourd’hui"):(LANG==="fr"?("dans "+diff+" jour"+(diff===1?"":"s")):("in "+diff+" day"+(diff===1?"":"s"))); box.appendChild(el(`<div class="small">\u2022 ${esc(d.label)} \u2014 ${esc(d.date)} (${when})${d.semester&&d.semester!=="General"?" · "+esc(d.semester):""}</div>`)); });
-    db.appendChild(box);
-  });
+  { const db=$("#dateBanner"); const data=(CACHE.keyDates||[]).filter(d=>d.date);
+    if(db && data.length){
+      const today=new Date(); today.setHours(0,0,0,0);
+      const soon=data.map(d=>({...d,dt:new Date(d.date+"T00:00:00")})).filter(d=>{ const diff=(d.dt-today)/86400000; return diff>=0&&diff<=30; }).sort((a,b)=>a.date.localeCompare(b.date));
+      if(soon.length){
+        const box=el(`<div class="note" style="margin:4px 0 0"><div style="font-weight:600;color:var(--brand-d);margin-bottom:4px">${t("Upcoming dates","Dates à venir")}</div></div>`);
+        soon.forEach(d=>{ const diff=Math.round((d.dt-today)/86400000); const when=diff===0?t("today","aujourd’hui"):(LANG==="fr"?("dans "+diff+" jour"+(diff===1?"":"s")):("in "+diff+" day"+(diff===1?"":"s"))); const disp=d.label&&d.label.trim()?d.label:kindName(d.kind); box.appendChild(el(`<div class="small">\u2022 ${esc(disp)} \u2014 ${esc(d.date)} (${when})${d.semester&&d.semester!=="General"?" · "+esc(d.semester):""}</div>`)); });
+        db.appendChild(box);
+      }
+    }
+  }
 }
 async function loadSessions(moduleId){
   const w=$("#sessWrap"); w.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
@@ -490,7 +520,22 @@ async function loadSessions(moduleId){
   async function pickDay(ds){
     let s=byDate[ds];
     if(!s){
-      const { data, error } = await sb.from("sessions").insert({module_id:moduleId, session_date:ds, academic_year:AY}).select().single();
+      const mod=CACHE.mods[moduleId]||{}; const win=(CACHE.semWin||{})[mod.semester];
+      // #4 out-of-semester guardrail
+      if(win && ((win.start && ds<win.start) || (win.end && ds>win.end))){
+        const range=(win.start||"?")+" – "+(win.end||"?");
+        if(!confirm(t("This date is outside the "+mod.semester+" semester ("+range+"). Create a session anyway?",(LANG==="fr"?("Cette date est en dehors du semestre "+mod.semester+" ("+range+"). Créer quand même une séance ?"):null)))) return;
+      }
+      // #2 soft prompt when the date falls in an exam period
+      const payload={module_id:moduleId, session_date:ds, academic_year:AY};
+      const periods=CACHE.examPeriods||{midterm:[],final:[],makeup:[]};
+      const askExam={final:[t("This date is in the finals period. Mark this session as a Final exam?","Cette date est dans la période des examens finaux. Marquer cette séance comme examen final ?")],
+                     midterm:[t("This date is in the midterm period. Mark this session as a Midterm?","Cette date est dans la période des partiels. Marquer cette séance comme partiel ?")],
+                     makeup:[t("This date is in the make-up period. Mark this session as a Make-up exam?","Cette date est dans la période de rattrapage. Marquer cette séance comme examen de rattrapage ?")]};
+      for(const type of ["final","midterm","makeup"]){
+        if(examPeriodHit(periods, type, ds, (mod.semester||""))){ if(confirm(askExam[type][0])) payload.topic=EXAM_TOPIC[type]; break; }
+      }
+      const { data, error } = await sb.from("sessions").insert(payload).select().single();
       if(error) return alert(error.message);
       s=data;
     }
@@ -943,13 +988,15 @@ async function viewReports(v){
 
   async function loadGaps(){
     const body=$("#repBody"); body.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
-    const [{data:students},{data:modules},{data:sessions},{data:enr},{data:profs}] = await Promise.all([
+    const [{data:students},{data:modules},{data:sessions},{data:enr},{data:profs},{data:kds}] = await Promise.all([
       sb.from("students").select("id,year_group").eq("academic_year",selAY),
       sb.from("modules").select("*"),
       sb.from("sessions").select("id,module_id,session_date").eq("academic_year",selAY),
       sb.from("enrollments").select("student_id,module_id").eq("academic_year",selAY),
-      sb.from("profiles").select("id,full_name,email")
+      sb.from("profiles").select("id,full_name,email"),
+      sb.from("key_dates").select("semester,kind,date").eq("academic_year",selAY)
     ]);
+    const win=semWindows(kds);
     let att=[]; const sids=(sessions||[]).map(s=>s.id);
     if(sids.length){ const {data}=await sb.from("attendance").select("session_id,student_id").in("session_id",sids); att=data||[]; }
     const cohort={}; (students||[]).forEach(st=>{ cohort[st.year_group]=(cohort[st.year_group]||0)+1; });
@@ -963,6 +1010,7 @@ async function viewReports(v){
     mods.forEach(m=>{ const size=rsize(m); const mss=(byMod[m.id]||[]).slice().sort((a,b)=>a.session_date.localeCompare(b.session_date));
       const incomplete=[]; mss.forEach(s=>{ const mk=(marked[s.id]||new Set()).size; if(mk<size) incomplete.push({date:s.session_date,marked:mk,total:size}); });
       let overdue=false,last=null; if(mss.length){ last=mss[mss.length-1].session_date; overdue=(now-new Date(last+"T00:00:00").getTime())/86400000 > 7; }
+      if(overdue && !semActive(win, m.semester)) overdue=false;
       if(incomplete.length||overdue){ const k=m.teacher_id||"__none__"; (byTeacher[k] ||= {items:[]}).items.push({m,incomplete,overdue,last}); }
     });
     renderGaps(body, byTeacher, profs||[]);
@@ -1217,31 +1265,105 @@ async function viewStaff(v){
 }
 
 /* ====================== CALENDAR ====================== */
+const KIND_LABEL = {
+  semester_start: ["Semester start","Début de semestre"],
+  semester_end:   ["Semester end","Fin de semestre"],
+  midterm_start:  ["Midterm period start","Début période des partiels"],
+  midterm_end:    ["Midterm period end","Fin période des partiels"],
+  final_start:    ["Finals period start","Début période des examens finaux"],
+  final_end:      ["Finals period end","Fin période des examens finaux"],
+  makeup_start:   ["Make-up period start","Début période de rattrapage"],
+  makeup_end:     ["Make-up period end","Fin période de rattrapage"],
+  grades_due:     ["Grades due","Remise des notes"],
+  other:          ["Other","Autre"],
+  /* legacy single-day exam kinds (kept so old rows still display) */
+  midterm:        ["Midterm exam","Examen partiel"],
+  final:          ["Final exam","Examen final"],
+  makeup:         ["Make-up exam","Examen de rattrapage"],
+};
+const KIND_PICK = ["semester_start","semester_end","midterm_start","midterm_end","final_start","final_end","makeup_start","makeup_end","grades_due","other"];
+function kindName(k){ const p=KIND_LABEL[k]; return p ? t(p[0],p[1]) : t("Other","Autre"); }
+function kindOptions(sel){ return KIND_PICK.map(k=>`<option value="${k}" ${k===sel?"selected":""}>${kindName(k)}</option>`).join(""); }
+/* The standard set seeded by "Set up standard dates" */
+const STANDARD_DATES = [
+  {kind:"semester_start", semester:"S1"},
+  {kind:"semester_end",   semester:"S1"},
+  {kind:"semester_start", semester:"S2"},
+  {kind:"semester_end",   semester:"S2"},
+  {kind:"semester_start", semester:"S3"},
+  {kind:"semester_end",   semester:"S3"},
+  {kind:"midterm_start",  semester:"General"},
+  {kind:"midterm_end",    semester:"General"},
+  {kind:"final_start",    semester:"General"},
+  {kind:"final_end",      semester:"General"},
+  {kind:"makeup_start",   semester:"General"},
+  {kind:"makeup_end",     semester:"General"},
+  {kind:"grades_due",     semester:"General"},
+];
+
 async function viewCalendar(v){
-  const { data:kd } = await sb.from("key_dates").select("*").eq("academic_year",AY).order("date");
+  const { data:kd } = await sb.from("key_dates").select("*").eq("academic_year",AY).order("date",{nullsFirst:true});
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
     <h2>${t("Academic calendar","Calendrier universitaire")} — ${esc(AY)}</h2>
-    <p class="muted small" style="margin:0 0 10px">${t("Key dates and deadlines. Upcoming ones (next 30 days) appear on each professor's Mark attendance page.","Dates clés et échéances. Celles à venir (30 prochains jours) apparaissent sur la page Saisir les présences de chaque professeur.")}</p>
+    <p class="muted small" style="margin:0 0 10px">${t("Key dates and deadlines. Upcoming ones (next 30 days) appear on the Mark attendance page. Semester start/end dates also control reminders, exam session types, and date warnings.","Dates clés et échéances. Celles à venir (30 prochains jours) apparaissent sur la page Saisir les présences. Les dates de début/fin de semestre pilotent aussi les rappels, les types de séances d’examen et les avertissements de date.")}</p>
+    <div class="row" style="margin-bottom:8px">
+      <button class="sm ghost" id="kdSeed">${t("Set up standard dates","Créer les dates standard")}</button>
+      <span class="muted small">${t("creates the usual entries for you to fill in","crée les entrées habituelles à compléter")}</span>
+    </div>
     <div class="row">
-      <input id="kdLabel" placeholder="${t("Label (e.g. Final grades due)","Intitulé (ex. Remise des notes finales)")}" style="flex:2;min-width:180px">
-      <select id="kdSem" style="flex:1;min-width:110px"><option value="General">${t("General","Général")}</option><option>S1</option><option>S2</option><option>S3</option></select>
+      <select id="kdKind" style="flex:1;min-width:140px">${kindOptions("other")}</select>
+      <input id="kdLabel" placeholder="${t("Label (optional)","Intitulé (facultatif)")}" style="flex:2;min-width:150px">
+      <select id="kdSem" style="flex:1;min-width:100px"><option value="General">${t("General","Général")}</option><option>S1</option><option>S2</option><option>S3</option></select>
       <input id="kdDate" type="date" style="flex:1;min-width:150px">
       <button class="sm" id="kdAdd">${t("Add","Ajouter")}</button>
     </div>
     <div id="kdErr"></div>
-    <table style="margin-top:14px"><thead><tr><th>${t("Date","Date")}</th><th>${t("Label","Intitulé")}</th><th>${t("Scope","Portée")}</th><th></th></tr></thead><tbody id="kdBody"></tbody></table>
+    <table style="margin-top:14px"><thead><tr><th>${t("Date","Date")}</th><th>${t("Type","Type")}</th><th>${t("Label","Intitulé")}</th><th>${t("Scope","Portée")}</th><th></th></tr></thead><tbody id="kdBody"></tbody></table>
   </div>`));
   const b=$("#kdBody");
-  if(!kd||!kd.length) b.appendChild(el(`<tr><td colspan="4"><div class="empty">${t("No dates yet.","Aucune date pour l’instant.")}</div></td></tr>`));
-  (kd||[]).forEach(d=>{ const tr=el(`<tr><td>${esc(d.date)}</td><td>${esc(d.label)}</td><td class="muted">${esc(d.semester==="General"?t("General","Général"):(d.semester||t("General","Général")))}</td><td></td></tr>`);
-    const del=el(`<button class="sm danger">${t("Delete","Supprimer")}</button>`); del.onclick=async()=>{ if(!confirm(t('Delete "'+d.label+'"?',(LANG==="fr"?('Supprimer « '+d.label+' » ?'):null))))return; await sb.from("key_dates").delete().eq("id",d.id); viewCalendar(v); };
-    tr.lastChild.appendChild(del); b.appendChild(tr); });
-  $("#kdAdd").onclick=async()=>{ const label=$("#kdLabel").value.trim(), date=$("#kdDate").value, semester=$("#kdSem").value;
-    if(!label||!date){ $("#kdErr").innerHTML=`<div class="err">${t("Label and date are required.","L’intitulé et la date sont requis.")}</div>`; return; }
-    const { error }=await sb.from("key_dates").insert({academic_year:AY, semester, label, date});
+  if(!kd||!kd.length) b.appendChild(el(`<tr><td colspan="5"><div class="empty">${t("No dates yet.","Aucune date pour l’instant.")}</div></td></tr>`));
+  (kd||[]).forEach(d=>{
+    const disp = d.label && d.label.trim() ? d.label : kindName(d.kind);
+    const tr=el(`<tr><td></td><td class="muted small">${d.kind?esc(kindName(d.kind)):"—"}</td><td>${esc(disp)}</td><td class="muted">${esc(d.semester==="General"||!d.semester?t("General","Général"):d.semester)}</td><td></td></tr>`);
+    const dinput=el(`<input type="date" class="sm" value="${esc(d.date||"")}" style="width:auto">`);
+    dinput.onchange=async()=>{ const nv=dinput.value||null; const {error}=await sb.from("key_dates").update({date:nv}).eq("id",d.id); if(error)alert(error.message); };
+    tr.children[0].appendChild(dinput);
+    const actions=el(`<div class="row" style="gap:6px"></div>`);
+    if(d.date){ const rem=el(`<button class="sm ghost" title="${t("Email all professors about this date","Prévenir tous les professeurs de cette date")}">${t("Remind","Rappeler")}</button>`);
+      rem.onclick=()=>remindKeyDate(d, rem); actions.appendChild(rem); }
+    const del=el(`<button class="sm danger">${t("Delete","Supprimer")}</button>`); del.onclick=async()=>{ if(!confirm(t('Delete "'+disp+'"?',(LANG==="fr"?('Supprimer « '+disp+' » ?'):null))))return; await sb.from("key_dates").delete().eq("id",d.id); viewCalendar(v); };
+    actions.appendChild(del);
+    tr.lastChild.appendChild(actions); b.appendChild(tr); });
+  $("#kdKind").onchange=()=>{ const k=$("#kdKind").value; const lp=$("#kdLabel"); lp.placeholder = k==="other" ? t("Label (required)","Intitulé (requis)") : t("Label (optional)","Intitulé (facultatif)"); };
+  $("#kdAdd").onclick=async()=>{ const kind=$("#kdKind").value, label=$("#kdLabel").value.trim(), date=$("#kdDate").value||null, semester=$("#kdSem").value;
+    if(kind==="other" && !label){ $("#kdErr").innerHTML=`<div class="err">${t("A label is required for 'Other'.","Un intitulé est requis pour « Autre ».")}</div>`; return; }
+    const { error }=await sb.from("key_dates").insert({academic_year:AY, semester, label:label||null, date, kind});
     if(error){ $("#kdErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     viewCalendar(v); };
+  $("#kdSeed").onclick=async()=>{
+    const have=new Set((kd||[]).filter(x=>x.kind).map(x=>x.kind+"|"+(x.semester||"General")));
+    const rows=STANDARD_DATES.filter(s=>!have.has(s.kind+"|"+s.semester)).map(s=>({academic_year:AY, semester:s.semester, kind:s.kind, label:null, date:null}));
+    if(!rows.length){ $("#kdErr").innerHTML=`<div class="ok">${t("Standard dates are already set up.","Les dates standard sont déjà créées.")}</div>`; return; }
+    const { error }=await sb.from("key_dates").insert(rows);
+    if(error){ $("#kdErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    viewCalendar(v);
+  };
+}
+async function remindKeyDate(d, btn){
+  const disp = d.label && d.label.trim() ? d.label : kindName(d.kind);
+  if(!confirm(t('Email all professors a reminder about "'+disp+'" ('+d.date+')?',(LANG==="fr"?('Envoyer à tous les professeurs un rappel concernant « '+disp+' » ('+d.date+') ?'):null)))) return;
+  btn.disabled=true; const old=btn.textContent; btn.textContent=t("Sending…","Envoi…");
+  const { data:profs } = await sb.from("profiles").select("id,email").not("email","is",null);
+  const ids=(profs||[]).map(p=>p.id);
+  if(!ids.length){ btn.textContent=t("No recipients","Aucun destinataire"); return; }
+  const fr = LANG==="fr";
+  const subject = fr ? ("Rappel : "+disp) : ("Reminder: "+disp);
+  const body = (fr ? ("Cher/Chère collègue,\n\nRappel concernant une date clé : "+disp+" — "+d.date+".\n\nOuvrir l’application : https://izeddari.github.io/taal-attendance/\n\nMerci.")
+                   : ("Dear colleague,\n\nA reminder about a key date: "+disp+" — "+d.date+".\n\nOpen the app: https://izeddari.github.io/taal-attendance/\n\nThank you."));
+  const { data, error } = await sb.functions.invoke("email-professors",{ body:{ subject, body, ids } });
+  btn.textContent = (!error && !(data&&data.ok===false)) ? t("Sent","Envoyé") : t("Failed","Échec");
+  setTimeout(()=>{ btn.disabled=false; btn.textContent=old; }, 2500);
 }
 
 /* ====================== MESSAGES ====================== */
