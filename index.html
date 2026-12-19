@@ -199,6 +199,35 @@ async function doLogin(){
 }
 async function logout(){ await sb.auth.signOut(); }
 
+function changePassword(){
+  const prev=document.getElementById("pwModal"); if(prev) prev.remove();
+  const ov=el(`<div id="pwModal" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100;display:flex;align-items:center;justify-content:center;padding:16px">
+    <div class="card" style="max-width:360px;width:100%;margin:0">
+      <h3 style="margin:0 0 12px;color:var(--brand)">Change password</h3>
+      <label>New password</label><input id="cpw1" type="password" autocomplete="new-password">
+      <label>Confirm new password</label><input id="cpw2" type="password" autocomplete="new-password">
+      <div id="cpwMsg" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px">
+        <button class="sm ghost" id="cpwCancel">Cancel</button>
+        <button class="sm" id="cpwSave">Save</button>
+      </div>
+    </div></div>`);
+  document.body.appendChild(ov);
+  const close=()=>ov.remove();
+  ov.addEventListener("click",e=>{ if(e.target===ov) close(); });
+  $("#cpwCancel").onclick=close;
+  $("#cpwSave").onclick=async()=>{
+    const p=$("#cpw1").value, p2=$("#cpw2").value, m=$("#cpwMsg");
+    if(p.length<6){ m.innerHTML=`<div class="err">Password must be at least 6 characters.</div>`; return; }
+    if(p!==p2){ m.innerHTML=`<div class="err">The two passwords don't match.</div>`; return; }
+    m.innerHTML=`<div class="muted small">Saving…</div>`;
+    const { error } = await sb.auth.updateUser({ password:p });
+    if(error){ m.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    m.innerHTML=`<div class="ok">Password changed. Use it next time you sign in.</div>`;
+    setTimeout(close,1600);
+  };
+}
+
 /* ======================= SHELL ======================== */
 function renderApp(){
   document.body.innerHTML = `<div id="app"></div>`;
@@ -215,6 +244,7 @@ function renderApp(){
         </div>
         <div class="hctrl">
           <span class="who">${esc(ME.full_name||ME.email)} · ${ME.role==="coordinator"?"Coordinator":"Teacher"}</span>
+          <button class="sm ghost" id="chpw">Change password</button>
           <button class="sm ghost" id="out">Sign out</button>
         </div>
       </header>
@@ -225,6 +255,7 @@ function renderApp(){
       </div>
     </div>`));
   $("#out").onclick = logout;
+  $("#chpw").onclick = changePassword;
   const tabs = isCo
     ? [["mark","Mark attendance"],["dash","Dashboard"],["reports","Reports"],["calendar","Calendar"],["students","Students"],["modules","Modules"],["staff","Professors"],["messages","Messages"]]
     : [["mark","Mark attendance"],["lookup","Student lookup"],["messages","Messages"]];
