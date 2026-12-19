@@ -107,6 +107,9 @@ const titleCase = s => String(s||"").toLowerCase().replace(/\p{L}+/gu, w=>w[0].t
 let ME = null;            // profile {id,email,full_name,role}
 let CACHE = {};           // small in-memory cache
 let AY = "2026-2027";     // current academic year (from settings)
+let VIEW_AS = null;       // coordinator "view as professor" (profile object or null)
+function effCoord(){ return ME && ME.role==="coordinator" && !VIEW_AS; }
+function effId(){ return VIEW_AS ? VIEW_AS.id : (ME ? ME.id : null); }
 function ayOptions(){
   const list=[]; for(let y=2025;y<=2032;y++) list.push(`${y}-${y+1}`);
   if(!list.includes(AY)) list.unshift(AY);
@@ -199,7 +202,7 @@ async function logout(){ await sb.auth.signOut(); }
 /* ======================= SHELL ======================== */
 function renderApp(){
   document.body.innerHTML = `<div id="app"></div>`;
-  const isCo = ME.role==="coordinator";
+  const isCo = effCoord();
   $("#app").appendChild(el(`
     <div>
       <header>
@@ -211,7 +214,7 @@ function renderApp(){
           </div>
         </div>
         <div class="hctrl">
-          <span class="who">${esc(ME.full_name||ME.email)} · ${isCo?"Coordinator":"Teacher"}</span>
+          <span class="who">${esc(ME.full_name||ME.email)} · ${ME.role==="coordinator"?"Coordinator":"Teacher"}</span>
           <button class="sm ghost" id="out">Sign out</button>
         </div>
       </header>
@@ -223,46 +226,74 @@ function renderApp(){
     </div>`));
   $("#out").onclick = logout;
   const tabs = isCo
-    ? [["mark","Mark attendance"],["dash","Dashboard"],["reports","Reports"],["students","Students"],["modules","Modules"],["staff","Professors"],["messages","Messages"]]
-    : [["mark","Mark attendance"],["messages","Messages"]];
+    ? [["mark","Mark attendance"],["dash","Dashboard"],["reports","Reports"],["calendar","Calendar"],["students","Students"],["modules","Modules"],["staff","Professors"],["messages","Messages"]]
+    : [["mark","Mark attendance"],["lookup","Student lookup"],["messages","Messages"]];
   const tbar=$("#tabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>go(k,b); tbar.appendChild(b); });
   renderAYBar();
   go("mark", tbar.firstChild);
 }
-function renderAYBar(){
+async function renderAYBar(){
   const bar=$("#aybar"); if(!bar) return;
-  if(ME.role==="coordinator"){
-    bar.innerHTML=`<span class="small muted">Academic year</span>`;
-    const sel=el(`<select class="sm" style="width:auto">${ayOptions().map(o=>`<option ${o===AY?"selected":""}>${esc(o)}</option>`).join("")}</select>`);
-    sel.onchange=async()=>{ AY=sel.value; await sb.from("settings").update({current_academic_year:AY}).eq("id",1);
-      const act=document.querySelector("#tabs button.active"); go(act?act.dataset.k:"mark", act); };
-    bar.appendChild(sel);
-    bar.appendChild(el(`<span class="right small muted">applies to new sessions &amp; the roster you manage</span>`));
-  } else {
-    bar.innerHTML=`<span class="small muted">Academic year: <strong>${esc(AY)}</strong></span>`;
-  }
+  if(ME.role!=="coordinator"){ bar.innerHTML=`<span class="small muted">Academic year: <strong>${esc(AY)}</strong></span>`; return; }
+  bar.innerHTML=`<span class="small muted">Academic year</span>`;
+  const sel=el(`<select class="sm" style="width:auto">${ayOptions().map(o=>`<option ${o===AY?"selected":""}>${esc(o)}</option>`).join("")}</select>`);
+  sel.onchange=async()=>{ AY=sel.value; await sb.from("settings").update({current_academic_year:AY}).eq("id",1);
+    const act=document.querySelector("#tabs button.active"); go(act?act.dataset.k:"mark", act); };
+  bar.appendChild(sel);
+  bar.appendChild(el(`<span class="small muted" style="margin-left:6px">View as</span>`));
+  const vsel=el(`<select class="sm" style="width:auto"><option value="">Coordinator (me)</option></select>`);
+  bar.appendChild(vsel);
+  if(VIEW_AS) bar.appendChild(el(`<span class="right small" style="color:var(--gold);font-weight:600">Viewing as ${esc(VIEW_AS.full_name||VIEW_AS.email||"professor")}</span>`));
+  else bar.appendChild(el(`<span class="right small muted">applies to new sessions &amp; the roster you manage</span>`));
+  const { data:profs } = await sb.from("profiles").select("id,full_name,email").neq("id",ME.id).order("full_name");
+  vsel.innerHTML=`<option value="">Coordinator (me)</option>`+(profs||[]).map(p=>`<option value="${p.id}" ${VIEW_AS&&VIEW_AS.id===p.id?"selected":""}>${esc(p.full_name||p.email)}</option>`).join("");
+  vsel.onchange=()=>{ const id=vsel.value; VIEW_AS = id ? ((profs||[]).find(p=>p.id===id)||{id}) : null; renderApp(); };
 }
 function go(key, btn){
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#tabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#view"); v.innerHTML=`<div class="empty">Loading…</div>`;
-  ({ mark:viewMark, dash:viewDash, reports:viewReports, students:viewStudents, modules:viewModules, staff:viewStaff, messages:viewMessages }[key])(v);
+  ({ mark:viewMark, dash:viewDash, reports:viewReports, calendar:viewCalendar, lookup:viewLookup, students:viewStudents, modules:viewModules, staff:viewStaff, messages:viewMessages }[key])(v);
 }
 
 /* =================== MARK ATTENDANCE =================== */
+async function gapsForModules(mods){
+  const ids=(mods||[]).map(m=>m.id); if(!ids.length) return [];
+  const [{data:students},{data:sessions},{data:enr}] = await Promise.all([
+    sb.from("students").select("id,year_group").eq("academic_year",AY),
+    sb.from("sessions").select("id,module_id,session_date").eq("academic_year",AY).in("module_id",ids),
+    sb.from("enrollments").select("student_id,module_id").eq("academic_year",AY).in("module_id",ids)
+  ]);
+  let att=[]; const sids=(sessions||[]).map(s=>s.id);
+  if(sids.length){ const {data}=await sb.from("attendance").select("session_id,student_id").in("session_id",sids); att=data||[]; }
+  const cohort={}; (students||[]).forEach(st=>{ cohort[st.year_group]=(cohort[st.year_group]||0)+1; });
+  const extra={}; (enr||[]).forEach(e=>{ (extra[e.module_id] ||= new Set()).add(e.student_id); });
+  const rsize=m=>(cohort[SEM_YEAR[m.semester]]||0)+((extra[m.id]||new Set()).size);
+  const marked={}; att.forEach(a=>{ (marked[a.session_id] ||= new Set()).add(a.student_id); });
+  const byMod={}; (sessions||[]).forEach(s=>{ (byMod[s.module_id] ||= []).push(s); });
+  const now=Date.now(); const items=[];
+  mods.forEach(m=>{ const size=rsize(m); const mss=(byMod[m.id]||[]).slice().sort((a,b)=>a.session_date.localeCompare(b.session_date));
+    const incomplete=[]; mss.forEach(s=>{ const mk=(marked[s.id]||new Set()).size; if(mk<size) incomplete.push({date:s.session_date,marked:mk,total:size}); });
+    let overdue=false,last=null; if(mss.length){ last=mss[mss.length-1].session_date; overdue=(now-new Date(last+"T00:00:00").getTime())/86400000>7; }
+    if(incomplete.length||overdue) items.push({m,incomplete,overdue,last});
+  });
+  return items;
+}
 async function viewMark(v){
   // coordinator sees all modules; teacher sees own
   let q = sb.from("modules").select("*").order("semester").order("code");
-  if(ME.role!=="coordinator") q = q.eq("teacher_id", ME.id);
+  if(!effCoord()) q = q.eq("teacher_id", effId());
   const { data:mods, error } = await q;
   if(error) return v.innerHTML=`<div class="card err">${esc(error.message)}</div>`;
-  if(!mods.length) return v.innerHTML=`<div class="card"><div class="empty">${ME.role==="coordinator"?"No modules yet — add them in the Modules tab.":"No modules are linked to your account yet. Ask the coordinator to set you in a module's \u201cCan mark\u201d column."}</div></div>`;
+  if(!mods.length) return v.innerHTML=`<div class="card"><div class="empty">${effCoord()?"No modules yet — add them in the Modules tab.":"No modules are linked to this account yet. Ask the coordinator to set it in a module's \u201cCan mark\u201d column."}</div></div>`;
   CACHE.mods = Object.fromEntries(mods.map(m=>[m.id,m]));
   const sems = ["S1","S2","S3"].filter(s=>mods.some(m=>m.semester===s));
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
     <h2>Mark attendance</h2>
+    <div id="dateBanner"></div>
+    <div id="gapBanner"></div>
     <div class="row">
       <div style="flex:1;min-width:110px"><label>Semester</label>
         <select id="sem">${sems.map(s=>`<option value="${s}">${s}</option>`).join("")}</select></div>
@@ -281,6 +312,22 @@ async function viewMark(v){
   $("#sem").onchange=fillModules;
   $("#mod").onchange=()=>loadSessions($("#mod").value);
   fillModules();
+  const jumpTo=(m)=>{ const semSel=$("#sem"); if(semSel.value!==m.semester){ semSel.value=m.semester; fillModules(); } const modSel=$("#mod"); modSel.value=m.id; loadSessions(m.id); const sw=$("#sessWrap"); if(sw) sw.scrollIntoView({behavior:"smooth",block:"nearest"}); };
+  if(!effCoord()) gapsForModules(mods).then(items=>{ const gb=$("#gapBanner"); if(!gb||!items.length) return;
+    const box=el(`<div class="note" style="background:#fbe9e9;border-color:#f1cccc;margin:4px 0 0"><div style="font-weight:600;color:var(--red);margin-bottom:4px">Attendance to complete (${items.length})</div></div>`);
+    items.forEach(it=>{ const lbl=(it.m.code?it.m.code+" · ":"")+it.m.name;
+      it.incomplete.forEach(s=>{ const a=el(`<div class="small" style="cursor:pointer;color:var(--brand)">\u2022 ${esc(lbl)} \u2014 ${esc(s.date)} (${s.marked}/${s.total} marked)</div>`); a.onclick=()=>jumpTo(it.m); box.appendChild(a); });
+      if(it.overdue){ const a=el(`<div class="small" style="cursor:pointer;color:var(--brand)">\u2022 ${esc(lbl)} \u2014 no session in the last week (since ${esc(it.last)})</div>`); a.onclick=()=>jumpTo(it.m); box.appendChild(a); } });
+    gb.appendChild(box); });
+  if(!effCoord()) sb.from("key_dates").select("*").eq("academic_year",AY).then(({data})=>{
+    const db=$("#dateBanner"); if(!db||!data) return;
+    const today=new Date(); today.setHours(0,0,0,0);
+    const soon=data.map(d=>({...d,dt:new Date(d.date+"T00:00:00")})).filter(d=>{ const diff=(d.dt-today)/86400000; return diff>=0&&diff<=30; }).sort((a,b)=>a.date.localeCompare(b.date));
+    if(!soon.length) return;
+    const box=el(`<div class="note" style="margin:4px 0 0"><div style="font-weight:600;color:var(--brand-d);margin-bottom:4px">Upcoming dates</div></div>`);
+    soon.forEach(d=>{ const diff=Math.round((d.dt-today)/86400000); const when=diff===0?"today":("in "+diff+" day"+(diff===1?"":"s")); box.appendChild(el(`<div class="small">\u2022 ${esc(d.label)} \u2014 ${esc(d.date)} (${when})${d.semester&&d.semester!=="General"?" · "+esc(d.semester):""}</div>`)); });
+    db.appendChild(box);
+  });
 }
 async function loadSessions(moduleId){
   const w=$("#sessWrap"); w.innerHTML=`<div class="muted small">Loading…</div>`;
@@ -351,11 +398,14 @@ async function openRoster(session, moduleId){
       <span class="right muted small">${yg} · ${esc(sessAY)} · ${students.length} students</span>
     </div>
     <label>Session type</label>
-    <select id="topicEdit" class="sm" style="margin-bottom:10px;max-width:240px">
-      <option>Regular session</option>
-      <option>Make-up class</option>
-      <option>Evaluation</option>
-    </select>
+    <div class="row" style="margin-bottom:10px">
+      <select id="topicMain" class="sm" style="width:auto">
+        <option>Regular session</option>
+        <option>Make-up class</option>
+        <option>Evaluation</option>
+      </select>
+      <span id="topicSubWrap" class="row" style="display:none"></span>
+    </div>
     <div id="rosterErr"></div>
     <table><thead><tr><th>Student</th><th>Status</th>${ME.role==="coordinator"?"<th>Justified</th>":""}</tr></thead><tbody id="rbody"></tbody></table>
     <div class="toolbar" style="margin-top:14px">
@@ -373,12 +423,21 @@ async function openRoster(session, moduleId){
   </div>`);
   v.appendChild(card);
   $("#back").onclick=()=>go("mark");
-  const topicEl=$("#topicEdit");
-  const STYPES=["Regular session","Make-up class","Evaluation"];
-  topicEl.value = (session.topic && STYPES.includes(session.topic)) ? session.topic : "Regular session";
-  topicEl.onchange=async()=>{ await sb.from("sessions").update({topic:topicEl.value}).eq("id",session.id); };
+  const EVAL_SUBS=["Midterm","Final","Make-up exam"];
+  const main=$("#topicMain"), subWrap=$("#topicSubWrap");
+  let curMain="Regular session", curSub="Midterm";
+  const tv=session.topic||"";
+  if(tv.indexOf("Evaluation")===0){ curMain="Evaluation"; const m=(tv.split(":")[1]||"").trim(); if(EVAL_SUBS.includes(m)) curSub=m; }
+  else if(tv==="Make-up class") curMain="Make-up class";
+  main.value=curMain;
+  subWrap.innerHTML=`<span class="small muted" style="margin:0 2px 0 4px">as</span>`+EVAL_SUBS.map(s=>`<label class="small" style="margin:0 8px 0 0;white-space:nowrap"><input type="radio" name="evsub" value="${s}" ${s===curSub?"checked":""} style="width:auto;margin-right:3px">${s}</label>`).join("");
+  const refreshSub=()=>{ subWrap.style.display = main.value==="Evaluation" ? "inline-flex" : "none"; };
+  refreshSub();
+  const saveType=async()=>{ let val; if(main.value==="Evaluation"){ const r=subWrap.querySelector('input[name=evsub]:checked'); val="Evaluation: "+((r&&r.value)||"Midterm"); } else val=main.value; await sb.from("sessions").update({topic:val}).eq("id",session.id); };
+  main.onchange=()=>{ refreshSub(); saveType(); };
+  subWrap.addEventListener("change",e=>{ if(e.target&&e.target.name==="evsub") saveType(); });
   const state = {};
-  const isCo = ME.role==="coordinator";
+  const isCo = effCoord();
   const statuses=["present","absent","late"];
   const body=$("#rbody");
   if(!students.length) body.appendChild(el(`<tr><td colspan="${isCo?3:2}"><div class="empty">No ${yg} students yet. Add them in the Students tab, or add a repeater below.</div></td></tr>`));
@@ -511,7 +570,9 @@ async function viewReports(v){
           <option value="register">Attendance register</option>
           <option value="overview">Semester overview</option>
           <option value="types">By session type</option>
+          <option value="gaps">Marking gaps</option>
           <option value="history">Change history</option>
+          <option value="backup">Backup (download all)</option>
         </select>
         <label class="small" style="margin:0">Year</label>
         <select id="rAY" style="width:auto"></select>
@@ -526,6 +587,8 @@ async function viewReports(v){
   async function load(){
     $("#repBody").innerHTML=`<div class="empty">Loading…</div>`;
     if(rep==="history"){ controls(); await loadHistory(); return; }
+    if(rep==="backup"){ controls(); renderBackup(); return; }
+    if(rep==="gaps"){ controls(); await loadGaps(); return; }
     const [{data:students},{data:modules},{data:sessions},{data:enr}] = await Promise.all([
       sb.from("students").select("*").eq("academic_year",selAY).order("full_name"),
       sb.from("modules").select("*").order("semester").order("code"),
@@ -543,6 +606,7 @@ async function viewReports(v){
   function controls(){
     const c=$("#repCtrl"); c.innerHTML="";
     if(rep==="history"){ const csv=el(`<button class="sm ghost right" id="rCsv">Export CSV</button>`); csv.onclick=()=>exportCsv(); c.appendChild(csv); return; }
+    if(rep==="backup"){ return; }
     if(rep==="register"){
       c.appendChild(el(`<label class="small" style="margin:0">Module</label>`));
       const sel=el(`<select id="rMod" style="min-width:210px"></select>`);
@@ -551,7 +615,7 @@ async function viewReports(v){
     } else {
       c.appendChild(el(`<label class="small" style="margin:0">Semester</label>`));
       const sel=el(`<select id="rSem" style="width:auto"><option value="all">All</option><option>S1</option><option>S2</option><option>S3</option></select>`);
-      sel.value=selSem; sel.onchange=()=>{ selSem=sel.value; render(); }; c.appendChild(sel);
+      sel.value=selSem; sel.onchange=()=>{ selSem=sel.value; (rep==="gaps"?load():render()); }; c.appendChild(sel);
     }
     const csv=el(`<button class="sm ghost right" id="rCsv">Export CSV</button>`); csv.onclick=()=>exportCsv(); c.appendChild(csv);
   }
@@ -650,17 +714,19 @@ async function viewReports(v){
   }
 
   function renderTypes(body){
-    $("#repNote").textContent="Attendance by session type (Regular / Make-up / Evaluation).";
+    $("#repNote").textContent="Attendance by session type.";
     const ok=new Set(semSessions().map(s=>s.id));
-    const typeOf=id=>{ const s=D.sessById[id]; const t=s&&s.topic; return ["Regular session","Make-up class","Evaluation"].includes(t)?t:"Regular session"; };
-    const agg={}; ["Regular session","Make-up class","Evaluation"].forEach(t=>agg[t]={sess:new Set(),p:0,l:0,a:0});
-    semSessions().forEach(s=>agg[typeOf(s.id)].sess.add(s.id));
-    D.att.forEach(x=>{ if(!ok.has(x.session_id))return; const g=agg[typeOf(x.session_id)];
+    const typeOf=id=>{ const s=D.sessById[id]; return (s&&s.topic)||"Regular session"; };
+    const agg={};
+    semSessions().forEach(s=>{ const t=typeOf(s.id); (agg[t] ||= {sess:new Set(),p:0,l:0,a:0}).sess.add(s.id); });
+    D.att.forEach(x=>{ if(!ok.has(x.session_id))return; const t=typeOf(x.session_id); const g=(agg[t] ||= {sess:new Set(),p:0,l:0,a:0});
       if(x.status==="present")g.p++; else if(x.status==="late")g.l++; else if(x.status==="absent")g.a++; });
+    const types=Object.keys(agg).sort();
+    if(!types.length){ body.innerHTML=`<div class="empty">No sessions in scope.</div>`; CSV=null; return; }
     const tbl=el(`<table><thead><tr><th>Session type</th><th>Sessions</th><th>Present</th><th>Late</th><th>Absent</th><th>Attend.</th></tr></thead><tbody></tbody></table>`);
     const tb=tbl.querySelector("tbody"); const out=[["Session type","Sessions","Present","Late","Absent","Attendance %"]];
-    ["Regular session","Make-up class","Evaluation"].forEach(t=>{ const g=agg[t]; const pct=ATT_PCT(g.p,g.l,g.a);
-      tb.appendChild(el(`<tr><td>${t}</td><td>${g.sess.size}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
+    types.forEach(t=>{ const g=agg[t]; const pct=ATT_PCT(g.p,g.l,g.a);
+      tb.appendChild(el(`<tr><td>${esc(t)}</td><td>${g.sess.size}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`));
       out.push([t,g.sess.size,g.p,g.l,g.a,(pct===null?"":pct)]); });
     body.appendChild(tbl); CSV={name:`by_type_${selAY}_${selSem}.csv`, rows:out};
   }
@@ -695,12 +761,144 @@ async function viewReports(v){
     body.appendChild(tbl); CSV={name:`history_${new Date().toISOString().slice(0,10)}.csv`, rows:out};
   }
 
+  function renderBackup(body){
+    $("#repNote").textContent="Download a complete snapshot of all data as one file, and keep it somewhere safe (your computer or Drive). Do this regularly.";
+    body.innerHTML="";
+    body.appendChild(el(`<div>
+      <p class="small">This saves <b>everything</b> — students, modules, sessions, attendance, the audit log, messages and settings — as a single dated file. If anything ever goes wrong with the database, this snapshot is your safety net.</p>
+      <div style="margin-top:12px"><button id="bkDl">Download full backup</button> <span id="bkMsg" class="muted small" style="margin-left:8px"></span></div>
+    </div>`));
+    CSV=null;
+    $("#bkDl").onclick=async()=>{
+      $("#bkDl").disabled=true; $("#bkMsg").textContent="Preparing…";
+      try{
+        const tables=["profiles","students","modules","enrollments","sessions","attendance","attendance_log","announcements","messages","settings"];
+        const dump={ app:"TAAL Attendance", generated_at:new Date().toISOString() };
+        for(const t of tables){ const { data, error } = await sb.from(t).select("*").limit(100000); dump[t]= error ? {error:error.message} : (data||[]); }
+        const blob=new Blob([JSON.stringify(dump,null,2)],{type:"application/json"});
+        const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="taal_backup_"+new Date().toISOString().slice(0,10)+".json"; a.click();
+        $("#bkMsg").textContent="Done — saved "+a.download;
+      }catch(e){ $("#bkMsg").textContent="Error: "+(e&&e.message||e); }
+      $("#bkDl").disabled=false;
+    };
+  }
+
+  async function loadGaps(){
+    const body=$("#repBody"); body.innerHTML=`<div class="empty">Loading…</div>`;
+    const [{data:students},{data:modules},{data:sessions},{data:enr},{data:profs}] = await Promise.all([
+      sb.from("students").select("id,year_group").eq("academic_year",selAY),
+      sb.from("modules").select("*"),
+      sb.from("sessions").select("id,module_id,session_date").eq("academic_year",selAY),
+      sb.from("enrollments").select("student_id,module_id").eq("academic_year",selAY),
+      sb.from("profiles").select("id,full_name,email")
+    ]);
+    let att=[]; const sids=(sessions||[]).map(s=>s.id);
+    if(sids.length){ const {data}=await sb.from("attendance").select("session_id,student_id").in("session_id",sids); att=data||[]; }
+    const cohort={}; (students||[]).forEach(st=>{ cohort[st.year_group]=(cohort[st.year_group]||0)+1; });
+    const extra={}; (enr||[]).forEach(e=>{ (extra[e.module_id] ||= new Set()).add(e.student_id); });
+    const rsize=m=>(cohort[SEM_YEAR[m.semester]]||0)+((extra[m.id]||new Set()).size);
+    const marked={}; att.forEach(a=>{ (marked[a.session_id] ||= new Set()).add(a.student_id); });
+    const byMod={}; (sessions||[]).forEach(s=>{ (byMod[s.module_id] ||= []).push(s); });
+    const now=Date.now();
+    const mods=(modules||[]).filter(m=> selSem==="all"?true:m.semester===selSem);
+    const byTeacher={};
+    mods.forEach(m=>{ const size=rsize(m); const mss=(byMod[m.id]||[]).slice().sort((a,b)=>a.session_date.localeCompare(b.session_date));
+      const incomplete=[]; mss.forEach(s=>{ const mk=(marked[s.id]||new Set()).size; if(mk<size) incomplete.push({date:s.session_date,marked:mk,total:size}); });
+      let overdue=false,last=null; if(mss.length){ last=mss[mss.length-1].session_date; overdue=(now-new Date(last+"T00:00:00").getTime())/86400000 > 7; }
+      if(incomplete.length||overdue){ const k=m.teacher_id||"__none__"; (byTeacher[k] ||= {items:[]}).items.push({m,incomplete,overdue,last}); }
+    });
+    renderGaps(body, byTeacher, profs||[]);
+  }
+  function renderGaps(body, byTeacher, profs){
+    $("#repNote").textContent="Incomplete sessions (not all students marked) and modules with no session in the last 7 days.";
+    const pById=Object.fromEntries(profs.map(p=>[p.id,p]));
+    const keys=Object.keys(byTeacher);
+    body.innerHTML="";
+    if(!keys.length){ body.innerHTML=`<div class="empty">No marking gaps — everything is up to date.</div>`; CSV=null; return; }
+    const emailable=keys.filter(k=>k!=="__none__" && pById[k] && pById[k].email);
+    body.appendChild(el(`<div class="toolbar" style="margin-bottom:6px"><span class="small muted">${keys.length} professor(s) with gaps</span><button class="sm right" id="remAll"${emailable.length?"":" disabled"}>Email reminders to all</button></div>`));
+    const csvRows=[["Teacher","Module","Issue","Detail"]];
+    keys.forEach(k=>{ const g=byTeacher[k]; const prof=k==="__none__"?null:pById[k]; const name=prof?(prof.full_name||prof.email):"Not linked to an account";
+      const card=el(`<div class="card" style="box-shadow:none;margin-top:10px"><div class="toolbar"><strong>${esc(titleCase(name))}</strong>${prof&&prof.email?`<button class="sm ghost right rem" data-k="${esc(k)}">Send reminder</button>`:`<span class="right small muted">link an account in Modules to email</span>`}</div><div class="gapitems"></div></div>`);
+      const list=card.querySelector(".gapitems");
+      g.items.forEach(it=>{ const lbl=(it.m.code?it.m.code+" · ":"")+it.m.name;
+        it.incomplete.forEach(s=>{ list.appendChild(el(`<div class="small">• ${esc(lbl)} — ${esc(s.date)}: <b>${s.marked} of ${s.total}</b> marked</div>`)); csvRows.push([name,lbl,"incomplete session",`${s.date} (${s.marked}/${s.total})`]); });
+        if(it.overdue){ list.appendChild(el(`<div class="small">• ${esc(lbl)} — no session since <b>${esc(it.last)}</b></div>`)); csvRows.push([name,lbl,"no recent session","since "+it.last]); } });
+      body.appendChild(card); });
+    CSV={name:`marking_gaps_${selAY}_${selSem}.csv`, rows:csvRows};
+    body.querySelectorAll(".rem").forEach(b=>b.onclick=()=>sendReminder(b.dataset.k, byTeacher[b.dataset.k], pById[b.dataset.k], b));
+    const ra=$("#remAll"); if(ra) ra.onclick=async()=>{ ra.disabled=true; let n=0; for(const k of emailable){ if(await sendReminder(k, byTeacher[k], pById[k], null)) n++; } ra.textContent=`Sent ${n} of ${emailable.length}`; };
+  }
+  async function sendReminder(teacherId, g, prof, btn){
+    if(!prof || !prof.email || !g) return false;
+    const body="Dear colleague,\n\nPlease complete the attendance records in the TAAL app for the following:\n\n"+
+      g.items.map(it=>{ const lbl=(it.m.code?it.m.code+" ":"")+it.m.name; const ls=[];
+        it.incomplete.forEach(s=>ls.push("- "+lbl+": session of "+s.date+" ("+s.marked+" of "+s.total+" students marked)"));
+        if(it.overdue) ls.push("- "+lbl+": no session recorded since "+it.last);
+        return ls.join("\n"); }).filter(Boolean).join("\n")+
+      "\n\nOpen the app: https://izeddari.github.io/taal-attendance/\n\nThank you.";
+    if(btn){ btn.disabled=true; btn.textContent="Sending…"; }
+    const { data, error } = await sb.functions.invoke("email-professors",{ body:{ subject:"Attendance reminder - TAAL", body, ids:[teacherId] } });
+    const ok = !error && !(data&&data.ok===false);
+    if(btn){ btn.textContent = ok?"Sent":"Failed"; }
+    return ok;
+  }
+
   $("#repType").onchange=()=>{ rep=$("#repType").value; load(); };
   $("#rAY").onchange=()=>{ selAY=$("#rAY").value; load(); };
   load();
 }
 const q = s => `"${String(s==null?"":s).replace(/"/g,'""')}"`;
 function dl(name, text){ const b=new Blob([text],{type:"text/csv"}); const a=document.createElement("a"); a.href=URL.createObjectURL(b); a.download=name; a.click(); }
+
+/* ================== STUDENT LOOKUP (teachers) ================== */
+async function viewLookup(v){
+  v.innerHTML=`<div class="card"><div class="empty">Loading…</div></div>`;
+  const { data:myMods } = await sb.from("modules").select("*").eq("teacher_id", effId());
+  if(!myMods || !myMods.length){ v.innerHTML=`<div class="card"><h2>Student lookup</h2><div class="empty">No modules are linked to this account yet.</div></div>`; return; }
+  const myIds=[...new Set(myMods.map(m=>m.id))];
+  const ygs=new Set(myMods.map(m=>SEM_YEAR[m.semester]));
+  const [{data:cohort},{data:enr},{data:sessions},{data:modules}] = await Promise.all([
+    sb.from("students").select("*").eq("academic_year",AY),
+    sb.from("enrollments").select("student_id").eq("academic_year",AY).in("module_id",myIds),
+    sb.from("sessions").select("id,module_id,session_date").eq("academic_year",AY),
+    sb.from("modules").select("id,name,code,semester")
+  ]);
+  const extra=new Set((enr||[]).map(e=>e.student_id));
+  const mine=(cohort||[]).filter(st=> ygs.has(st.year_group) || extra.has(st.id)).sort((a,b)=>(a.full_name||"").localeCompare(b.full_name||""));
+  const sById=Object.fromEntries((sessions||[]).map(s=>[s.id,s]));
+  const mById=Object.fromEntries((modules||[]).map(m=>[m.id,m]));
+  v.innerHTML="";
+  v.appendChild(el(`<div class="card"><h2>Student lookup</h2>
+    <p class="muted small" style="margin:0 0 10px">A student's attendance across all their modules (${esc(AY)}). Lists students you teach.</p>
+    <label>Student</label>
+    <input id="luSearch" placeholder="Search your students…">
+    <select id="luSel" style="margin-top:6px"></select>
+    <div id="luOut" style="margin-top:14px"></div></div>`));
+  const fill=(qstr="")=>{ const qq=qstr.toLowerCase();
+    const list=mine.filter(s=>titleCase(s.full_name).toLowerCase().includes(qq) || (s.student_code||"").includes(qq));
+    $("#luSel").innerHTML=`<option value="">— choose a student (${list.length}) —</option>`+list.map(s=>`<option value="${s.id}">${esc(titleCase(s.full_name))} (${esc(s.year_group)})</option>`).join(""); };
+  fill();
+  $("#luSearch").oninput=e=>fill(e.target.value);
+  $("#luSel").onchange=async()=>{ const sid=$("#luSel").value; const out=$("#luOut"); if(!sid){ out.innerHTML=""; return; }
+    out.innerHTML=`<div class="muted small">Loading…</div>`;
+    const { data:att } = await sb.from("attendance").select("*").eq("student_id",sid);
+    const agg={}; (att||[]).forEach(a=>{ const s=sById[a.session_id]; if(!s)return; const g=(agg[s.module_id] ||= {p:0,l:0,a:0,j:0});
+      if(a.status==="present")g.p++; else if(a.status==="late")g.l++; else if(a.status==="absent"){ g.a++; if(!a.justified)g.j++; } });
+    const st=mine.find(x=>x.id===sid);
+    const keys=Object.keys(agg).sort((x,y)=>((mById[x]||{}).code||"").localeCompare((mById[y]||{}).code||""));
+    out.innerHTML=`<div style="font-weight:600;font-size:16px;margin-bottom:8px">${esc(titleCase(st.full_name))} <span class="muted small" style="font-weight:400">${esc(st.year_group)}${st.student_code?" · "+esc(st.student_code):""}</span></div>`;
+    if(!keys.length){ out.appendChild(el(`<div class="empty">No attendance recorded yet.</div>`)); return; }
+    const tbl=el(`<table><thead><tr><th>Module</th><th>Sem</th><th>Sessions</th><th>P</th><th>L</th><th>A</th><th>Attend.</th></tr></thead><tbody></tbody></table>`);
+    const tb=tbl.querySelector("tbody"); let tp=0,tl=0,ta=0;
+    keys.forEach(k=>{ const g=agg[k]; const m=mById[k]||{}; const tot=g.p+g.l+g.a; const pct=tot?Math.round((g.p+g.l)/tot*100):null; tp+=g.p;tl+=g.l;ta+=g.a;
+      const risk=g.j>=RISK_THRESHOLD;
+      tb.appendChild(el(`<tr><td>${esc(m.code?m.code+" · ":"")}${esc(m.name||"?")}${risk?` <span class="pill risk">at risk</span>`:""}</td><td class="muted">${esc(m.semester||"")}</td><td>${tot}</td><td>${g.p}</td><td>${g.l}</td><td>${g.a}</td><td class="count">${pct===null?"—":pct+"%"}</td></tr>`)); });
+    out.appendChild(tbl);
+    const tot=tp+tl+ta; const opct=tot?Math.round((tp+tl)/tot*100):null;
+    out.appendChild(el(`<p class="small" style="margin-top:8px">Overall: <b>${opct===null?"—":opct+"%"}</b> across ${tot} marked session(s). % = (present + late) ÷ sessions.</p>`));
+  };
+}
 
 /* ====================== STUDENTS ====================== */
 async function viewStudents(v){
@@ -859,11 +1057,39 @@ async function viewStaff(v){
   if(!staff.length) b.appendChild(el(`<tr><td colspan="3"><div class="empty">No one has signed in yet.</div></td></tr>`));
 }
 
+/* ====================== CALENDAR ====================== */
+async function viewCalendar(v){
+  const { data:kd } = await sb.from("key_dates").select("*").eq("academic_year",AY).order("date");
+  v.innerHTML="";
+  v.appendChild(el(`<div class="card">
+    <h2>Academic calendar — ${esc(AY)}</h2>
+    <p class="muted small" style="margin:0 0 10px">Key dates and deadlines. Upcoming ones (next 30 days) appear on each professor's Mark attendance page.</p>
+    <div class="row">
+      <input id="kdLabel" placeholder="Label (e.g. Final grades due)" style="flex:2;min-width:180px">
+      <select id="kdSem" style="flex:1;min-width:110px"><option>General</option><option>S1</option><option>S2</option><option>S3</option></select>
+      <input id="kdDate" type="date" style="flex:1;min-width:150px">
+      <button class="sm" id="kdAdd">Add</button>
+    </div>
+    <div id="kdErr"></div>
+    <table style="margin-top:14px"><thead><tr><th>Date</th><th>Label</th><th>Scope</th><th></th></tr></thead><tbody id="kdBody"></tbody></table>
+  </div>`));
+  const b=$("#kdBody");
+  if(!kd||!kd.length) b.appendChild(el(`<tr><td colspan="4"><div class="empty">No dates yet.</div></td></tr>`));
+  (kd||[]).forEach(d=>{ const tr=el(`<tr><td>${esc(d.date)}</td><td>${esc(d.label)}</td><td class="muted">${esc(d.semester||"General")}</td><td></td></tr>`);
+    const del=el(`<button class="sm danger">Delete</button>`); del.onclick=async()=>{ if(!confirm("Delete \""+d.label+"\"?"))return; await sb.from("key_dates").delete().eq("id",d.id); viewCalendar(v); };
+    tr.lastChild.appendChild(del); b.appendChild(tr); });
+  $("#kdAdd").onclick=async()=>{ const label=$("#kdLabel").value.trim(), date=$("#kdDate").value, semester=$("#kdSem").value;
+    if(!label||!date){ $("#kdErr").innerHTML=`<div class="err">Label and date are required.</div>`; return; }
+    const { error }=await sb.from("key_dates").insert({academic_year:AY, semester, label, date});
+    if(error){ $("#kdErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    viewCalendar(v); };
+}
+
 /* ====================== MESSAGES ====================== */
 function fmt(ts){ try{ return new Date(ts).toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"}); }catch(e){ return ts; } }
 const taStyle = "flex:1;min-width:200px;min-height:60px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font:inherit";
 async function viewMessages(v){
-  const isCo = ME.role==="coordinator";
+  const isCo = effCoord();
   const q = [
     sb.from("announcements").select("*").order("created_at",{ascending:false}),
     sb.from("messages").select("*").order("created_at",{ascending:false})
