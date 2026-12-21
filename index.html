@@ -94,6 +94,15 @@
   .calcell .dot{position:absolute;bottom:4px;width:5px;height:5px;border-radius:50%;background:var(--brand)}
   @media(max-width:560px){ th:nth-child(n+4),td:nth-child(n+4){display:none} .hideSmall{display:none} }
   @media(min-width:980px){ body{font-size:17px} .wrap{max-width:1080px;padding:22px} table{font-size:15.5px} h2{font-size:20px} .card{padding:22px} }
+  /* student photo avatars */
+  .avwrap{position:relative;display:inline-block;vertical-align:middle;margin-right:8px}
+  .savatar{width:34px;height:34px;border-radius:50%;object-fit:cover;background:#e8edf5;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;border:1px solid var(--line);vertical-align:middle}
+  img.savatar{cursor:zoom-in}
+  .avwrap .avzoom{display:none;position:absolute;z-index:60;left:0;top:40px;width:150px;height:150px;border-radius:12px;object-fit:cover;box-shadow:0 10px 30px rgba(0,0,0,.28);border:3px solid #fff;pointer-events:none}
+  @media(hover:hover){ .avwrap:hover .avzoom{display:block} }
+  .plightbox{position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;z-index:1000;padding:20px;cursor:zoom-out}
+  .plightbox img{max-width:min(92vw,520px);max-height:84vh;border-radius:14px;box-shadow:0 14px 50px rgba(0,0,0,.5)}
+  .plightbox .cap{position:absolute;left:0;right:0;bottom:22px;text-align:center;color:#fff;font-size:14px;font-weight:600}
 </style>
 </head>
 <body>
@@ -573,6 +582,7 @@ async function openRoster(session, moduleId){
   (allStu||[]).forEach(s=>{ if(s.year_group===yg) map[s.id]={...s,extra:false}; });
   (allStu||[]).forEach(s=>{ if(extraSet.has(s.id) && !map[s.id]) map[s.id]={...s,extra:true}; });
   const students=Object.values(map).sort((a,b)=>(a.full_name||"").localeCompare(b.full_name||""));
+  const photoMap = await signedPhotoMap(students);
   const candidates=(allStu||[]).filter(s=>!map[s.id]);
   const byStu = Object.fromEntries((marks||[]).map(m=>[m.student_id,m]));
   const pending = qGet()[session.id];
@@ -636,7 +646,7 @@ async function openRoster(session, moduleId){
     state[st.id]={status:cur.status, justified:cur.justified};
     const seg = statuses.map(s=>`<button class="status ${s} ${cur.status===s?'on '+s:''}" data-s="${s}" title="${STATUS_TITLE[s]}">${STATUS_LETTER[s]}</button>`).join("");
     const tr=el(`<tr data-id="${st.id}">
-      <td>${esc(titleCase(st.full_name))}${st.student_code?` <span class="muted small">${esc(st.student_code)}</span>`:""}${st.extra?` <span class="pill late">${t("repeater","redoublant")}</span>`:""}</td>
+      <td>${avatarHTML(st,photoMap)}${esc(titleCase(st.full_name))}${st.student_code?` <span class="muted small">${esc(st.student_code)}</span>`:""}${st.extra?` <span class="pill late">${t("repeater","redoublant")}</span>`:""}</td>
       <td><div class="seg">${seg}</div></td>
       ${isCo?`<td><input type="checkbox" class="just" style="width:auto" ${cur.justified?"checked":""}></td>`:""}
     </tr>`);
@@ -1110,6 +1120,7 @@ async function viewLookup(v){
 /* ====================== STUDENTS ====================== */
 async function viewStudents(v){
   const { data:students } = await sb.from("students").select("*").eq("academic_year",AY).order("year_group").order("full_name");
+  const urlMap = await signedPhotoMap(students);
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
     <h2>${t("Students","Étudiants")} — ${esc(AY)}</h2>
@@ -1131,7 +1142,7 @@ async function viewStudents(v){
     <table style="margin-top:14px"><thead><tr><th>${t("Name","Nom")}</th><th>${t("Code","Code")}</th><th>${t("Year","Année")}</th><th>${t("Email","E-mail")}</th><th></th></tr></thead><tbody id="sBody"></tbody></table>
   </div>`));
   const draw=(list)=>{ const b=$("#sBody"); b.innerHTML=""; if(!list.length){b.appendChild(el(`<tr><td colspan="5"><div class="empty">${t("No students yet.","Aucun étudiant pour l’instant.")}</div></td></tr>`));return;}
-    list.forEach(st=>{ const tr=el(`<tr><td>${esc(titleCase(st.full_name))}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
+    list.forEach(st=>{ const tr=el(`<tr><td>${avatarHTML(st,urlMap)}${esc(titleCase(st.full_name))}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
       const d=el(`<button class="sm danger">${t("Delete","Supprimer")}</button>`); d.onclick=async()=>{ if(!confirm(t("Delete "+st.full_name+"?",(LANG==="fr"?("Supprimer "+st.full_name+" ?"):null))))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
       tr.lastChild.appendChild(d); b.appendChild(tr); }); };
   draw(students);
@@ -1192,7 +1203,8 @@ async function importStudents(file, v){
   const yearNote = yi<0 ? t(" All set to Year 1 (no year column found — edit any that are Year 2)."," Tous mis en Year 1 (aucune colonne d’année trouvée — modifiez ceux en Year 2).") : "";
   se.innerHTML=`<div class="ok">${t("Imported","Importé(s)")} ${out.length} ${t("student(s) into","étudiant(s) dans")} ${esc(AY)}${skipped?`, ${t("skipped","ignoré(s)")} ${skipped} ${t("blank row(s)","ligne(s) vide(s)")}`:""}.${yearNote}</div>`;
   const { data:students } = await sb.from("students").select("*").eq("academic_year",AY).order("year_group").order("full_name");
-  const b=$("#sBody"); if(b){ b.innerHTML=""; students.forEach(st=>{ const tr=el(`<tr><td>${esc(titleCase(st.full_name))}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
+  const urlMap = await signedPhotoMap(students);
+  const b=$("#sBody"); if(b){ b.innerHTML=""; students.forEach(st=>{ const tr=el(`<tr><td>${avatarHTML(st,urlMap)}${esc(titleCase(st.full_name))}</td><td class="muted">${esc(st.student_code||"—")}</td><td>${esc(st.year_group)}</td><td class="muted small">${esc(st.email||"—")}</td><td></td></tr>`);
     const d=el(`<button class="sm danger">${t("Delete","Supprimer")}</button>`); d.onclick=async()=>{ if(!confirm(t("Delete "+st.full_name+"?",(LANG==="fr"?("Supprimer "+st.full_name+" ?"):null))))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
     tr.lastChild.appendChild(d); b.appendChild(tr); }); }
 }
@@ -1214,6 +1226,32 @@ function photoPill(s){
   return `<span class="pill ${cls}">${lbl}</span>`;
 }
 
+/* ---- shared avatar helpers (used by Students + Mark attendance) ---- */
+async function signedPhotoMap(students){
+  const paths=[...new Set((students||[]).filter(s=>s.photo_path).map(s=>s.photo_path))];
+  const map={}; if(!paths.length) return map;
+  try{ const { data }=await sb.storage.from(PHOTO_BUCKET).createSignedUrls(paths, 3600);
+    (data||[]).forEach(d=>{ if(d&&d.signedUrl&&!d.error) map[d.path]=d.signedUrl; }); }catch(e){}
+  return map;
+}
+function avInitials(name){ const w=String(name||"").trim().split(/\s+/).filter(Boolean);
+  if(!w.length) return "?"; return (w[0][0]+(w.length>1?w[w.length-1][0]:"")).toUpperCase(); }
+function avColor(name){ let h=0; const s=String(name||""); for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))>>>0; return `hsl(${h%360} 45% 48%)`; }
+function avatarHTML(st, urlMap){
+  const url = st.photo_path ? (urlMap||{})[st.photo_path] : null;
+  const nm = titleCase(st.full_name);
+  if(url) return `<span class="avwrap"><img class="savatar" src="${esc(url)}" data-zoom="${esc(url)}" data-name="${esc(nm)}" alt=""><img class="avzoom" src="${esc(url)}" alt=""></span>`;
+  return `<span class="avwrap"><span class="savatar" style="background:${avColor(st.full_name)}">${esc(avInitials(st.full_name))}</span></span>`;
+}
+/* tap / click any photo avatar to see it full size */
+document.addEventListener("click", (e)=>{
+  const img = e.target.closest && e.target.closest("img.savatar[data-zoom]");
+  if(!img) return;
+  const lb = el(`<div class="plightbox"><img src="${esc(img.getAttribute("data-zoom"))}" alt=""><div class="cap">${esc(img.getAttribute("data-name")||"")}</div></div>`);
+  lb.onclick=()=>lb.remove();
+  document.body.appendChild(lb);
+});
+
 async function viewPhotos(v){
   const { data:students, error } = await sb.from("students")
     .select("id,full_name,student_code,photo_path")
@@ -1222,18 +1260,19 @@ async function viewPhotos(v){
   const byCode={}; (students||[]).forEach(s=>{ if(s.student_code) byCode[String(s.student_code).trim().toUpperCase()]=s; });
   const withPhoto=(students||[]).filter(s=>s.photo_path).length;
   const noCode=(students||[]).filter(s=>!s.student_code).length;
+  const sampleCode=((students||[]).find(s=>s.student_code)||{}).student_code||"2024001";
 
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
     <h2>${t("Student photos","Photos des étudiants")} — ${esc(AY)}</h2>
     <p class="muted small" style="margin:0 0 10px">${t(
-      "Name each image file with the student's <b>code</b> (e.g. <code>2024001.jpg</code>). Each photo is resized and stored privately — only signed-in professors can see it.",
-      "Nommez chaque fichier avec le <b>code</b> de l’étudiant (p. ex. <code>2024001.jpg</code>). Chaque photo est redimensionnée et stockée de façon privée — seuls les professeurs connectés peuvent la voir.")}</p>
+      "Name each image file with the student's <b>code</b> (e.g. <code>${esc(sampleCode)}.jpg</code>). Each photo is resized and stored privately — only signed-in professors can see it.",
+      "Nommez chaque fichier avec le <b>code</b> de l’étudiant (p. ex. <code>${esc(sampleCode)}.jpg</code>). Chaque photo est redimensionnée et stockée de façon privée — seuls les professeurs connectés peuvent la voir.")}</p>
     <div class="muted small" style="margin-bottom:12px">${t("Coverage","Couverture")}: <b>${withPhoto}</b> / ${students.length} ${t("have a photo","ont une photo")}${noCode?` · ${noCode} ${t("without a code (can’t be matched)","sans code (non associables)")}`:""}</div>
     <div class="row">
       <button class="sm" id="pPick">${t("Choose photos…","Choisir des photos…")}</button>
       <input id="pFile" type="file" accept="image/*" multiple style="display:none">
-      <span class="muted small">${t("Files must be named by student code.","Fichiers nommés par code étudiant.")}</span>
+      <span class="muted small">${t("Name each file by student code","Nommez chaque fichier par code étudiant")} — ${t("example","exemple")}: <code>${esc(sampleCode)}.jpg</code></span>
     </div>
     <div id="pReview" style="margin-top:14px"></div>
   </div>`));
