@@ -381,7 +381,7 @@ async function renderStudentApp(){
   wireLangToggle();
   $("#out").onclick=logout;
   $("#chpw").onclick=changePassword;
-  const tabs=[["attendance",t("My attendance","Mes présences")],["profile",t("My profile","Mon profil")]];
+  const tabs=[["attendance",t("My attendance","Mes présences")],["messages",t("Messages","Messages")],["profile",t("My profile","Mon profil")]];
   const tbar=$("#stabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>goStudent(k,b); tbar.appendChild(b); });
   goStudent(STU_TAB, [...tbar.children].find(b=>b.dataset.k===STU_TAB) || tbar.firstChild);
@@ -391,7 +391,57 @@ function goStudent(key, btn){
   document.querySelectorAll("#stabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#stabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#sview"); v.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
-  ({ attendance:viewStudentAttendance, profile:viewStudentProfile }[key])(v);
+  ({ attendance:viewStudentAttendance, messages:viewStudentMessages, profile:viewStudentProfile }[key])(v);
+}
+function chatBubbles(rows, mineRole){
+  if(!rows.length) return `<div class="empty">${t("No messages yet. Say hello.","Aucun message. Lancez la conversation.")}</div>`;
+  return rows.map(r=>{ const mine=r.sender_role===mineRole;
+    return `<div style="display:flex;justify-content:${mine?'flex-end':'flex-start'};margin:4px 0">
+      <div style="max-width:78%;padding:8px 11px;border-radius:12px;background:${mine?'var(--brand,#12306b)':'#eef0f3'};color:${mine?'#fff':'inherit'}">
+        <div style="white-space:pre-wrap;word-break:break-word">${esc(r.body)}</div>
+        <div style="font-size:10.5px;opacity:.7;margin-top:3px">${fmt(r.created_at)}</div>
+      </div></div>`; }).join("");
+}
+async function viewStudentMessages(v){
+  const me=STU;
+  v.innerHTML="";
+  if(!me){ v.appendChild(el(`<div class="card err">${t("Your account isn't linked to a roster record yet. Please contact the coordinator.","Votre compte n’est pas encore lié à un dossier étudiant. Contactez le coordinateur.")}</div>`)); return; }
+  // announcements (read-only)
+  const { data:anns } = await sb.from("announcements").select("*").order("created_at",{ascending:false});
+  const annCard=el(`<div class="card"><h2>${t("Announcements","Annonces")}</h2><div id="sAnn"></div></div>`);
+  v.appendChild(annCard);
+  const al=$("#sAnn");
+  if(!anns||!anns.length) al.appendChild(el(`<div class="empty">${t("No announcements.","Aucune annonce.")}</div>`));
+  (anns||[]).forEach(a=>al.appendChild(el(`<div style="border-top:1px solid var(--line);padding:9px 0"><div>${esc(a.body).replace(/\n/g,"<br>")}</div><div class="muted small" style="margin-top:4px">${fmt(a.created_at)}</div></div>`)));
+
+  // conversations
+  const { data:contacts, error } = await sb.rpc("student_contacts");
+  const chat=el(`<div class="card"><h2>${t("Conversations","Conversations")}</h2>
+    <div class="row"><select id="scPick" style="flex:1;min-width:180px"></select></div>
+    <div id="scThread" style="max-height:340px;overflow:auto;margin:10px 0;padding:4px"></div>
+    <div class="row"><textarea id="scBody" placeholder="${t("Write a message…","Écrire un message…")}" style="${taStyle}"></textarea><button class="sm" id="scSend">${t("Send","Envoyer")}</button></div>
+    <div id="scErr"></div></div>`);
+  v.appendChild(chat);
+  if(error){ $("#scErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+  const list=contacts||[];
+  const pick=$("#scPick");
+  if(!list.length){ pick.innerHTML=`<option>${t("No contacts yet","Aucun contact")}</option>`; $("#scSend").disabled=true; return; }
+  pick.innerHTML=list.map(c=>`<option value="${c.staff_id}">${esc(c.name)} · ${c.kind==="coordinator"?t("Coordinator","Coordinateur"):t("Professor","Professeur")}</option>`).join("");
+  async function loadThread(){
+    const staff_id=pick.value; const box=$("#scThread");
+    box.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
+    const { data:rows } = await sb.from("student_messages").select("*").eq("student_id",me.id).eq("staff_id",staff_id).order("created_at");
+    box.innerHTML=chatBubbles(rows||[], "student"); box.scrollTop=box.scrollHeight;
+  }
+  pick.onchange=loadThread;
+  $("#scSend").onclick=async()=>{
+    const body=$("#scBody").value.trim(); if(!body)return;
+    const staff_id=pick.value;
+    const { error }=await sb.from("student_messages").insert({ student_id:me.id, staff_id, sender_role:"student", sender_id:ME.id, body });
+    if(error){ $("#scErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    $("#scBody").value=""; $("#scErr").innerHTML=""; loadThread();
+  };
+  loadThread();
 }
 async function viewStudentAttendance(v){
   const me=STU;
@@ -618,8 +668,8 @@ function renderApp(){
   $("#chpw").onclick = changePassword;
   initNet();
   const tabs = isCo
-    ? [["mark",t("Mark attendance","Saisir les présences")],["dash",t("Dashboard","Tableau de bord")],["reports",t("Reports","Rapports")],["timetable",t("Timetable","Emploi du temps")],["calendar",t("Calendar","Calendrier")],["students",t("Students","Étudiants")],["photos",t("Photos","Photos")],["modules",t("Modules","Modules")],["staff",t("Professors","Professeurs")],["signups",t("Sign-ups","Inscriptions")],["messages",t("Messages","Messages")]]
-    : [["mark",t("Mark attendance","Saisir les présences")],["timetable",t("Timetable","Emploi du temps")],["lookup",t("Student lookup","Recherche d’étudiant")],["messages",t("Messages","Messages")]];
+    ? [["mark",t("Mark attendance","Saisir les présences")],["dash",t("Dashboard","Tableau de bord")],["reports",t("Reports","Rapports")],["timetable",t("Timetable","Emploi du temps")],["calendar",t("Calendar","Calendrier")],["students",t("Students","Étudiants")],["photos",t("Photos","Photos")],["modules",t("Modules","Modules")],["staff",t("Professors","Professeurs")],["signups",t("Sign-ups","Inscriptions")],["chat",t("Student chat","Messagerie étudiants")],["messages",t("Messages","Messages")]]
+    : [["mark",t("Mark attendance","Saisir les présences")],["timetable",t("Timetable","Emploi du temps")],["lookup",t("Student lookup","Recherche d’étudiant")],["chat",t("Student chat","Messagerie étudiants")],["messages",t("Messages","Messages")]];
   const tbar=$("#tabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>go(k,b); tbar.appendChild(b); });
   renderAYBar();
@@ -647,7 +697,7 @@ function go(key, btn){
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#tabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#view"); v.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
-  ({ mark:viewMark, dash:viewDash, reports:viewReports, timetable:viewTimetable, calendar:viewCalendar, lookup:viewLookup, students:viewStudents, photos:viewPhotos, modules:viewModules, staff:viewStaff, signups:viewSignups, messages:viewMessages }[key])(v);
+  ({ mark:viewMark, dash:viewDash, reports:viewReports, timetable:viewTimetable, calendar:viewCalendar, lookup:viewLookup, students:viewStudents, photos:viewPhotos, modules:viewModules, staff:viewStaff, signups:viewSignups, chat:viewStaffChat, messages:viewMessages }[key])(v);
 }
 
 /* =================== MARK ATTENDANCE =================== */
@@ -1917,6 +1967,59 @@ async function viewSignups(v){
       if(error){ msg.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; } viewSignups(v); };
     list.appendChild(row);
   });
+}
+
+/* ====================== STUDENT CHAT (staff side) ====================== */
+async function viewStaffChat(v){
+  const isCo = ME.role==="coordinator";
+  const [{data:rows},{data:students},{data:canStu}] = await Promise.all([
+    sb.from("student_messages").select("*").order("created_at"),
+    sb.from("students").select("id,full_name,year_group"),
+    sb.rpc("messageable_students")
+  ]);
+  const stuName=Object.fromEntries((students||[]).map(s=>[s.id,s.full_name]));
+  let staffName={ [ME.id]: ME.full_name||ME.email };
+  if(isCo){ const { data:profs }=await sb.from("profiles").select("id,full_name,email"); (profs||[]).forEach(p=>staffName[p.id]=p.full_name||p.email); }
+  const threads={}; (rows||[]).forEach(r=>{ const k=r.student_id+"|"+r.staff_id; (threads[k] ||= {student_id:r.student_id,staff_id:r.staff_id,msgs:[]}).msgs.push(r); });
+  const threadList=Object.values(threads).sort((a,b)=> b.msgs[b.msgs.length-1].created_at.localeCompare(a.msgs[a.msgs.length-1].created_at));
+  v.innerHTML="";
+  v.appendChild(el(`<div class="card"><h2>${t("Student chat","Messagerie étudiants")}</h2>
+    <div class="row"><select id="chNew" style="flex:1;min-width:180px"><option value="">${t("Start a conversation with…","Démarrer une conversation avec…")}</option>${(canStu||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name))).map(s=>`<option value="${s.student_id}">${esc(titleCase(s.name))} · ${esc(s.year_group||"")}</option>`).join("")}</select><button class="sm" id="chNewGo">${t("Open","Ouvrir")}</button></div>
+    <p class="muted small" style="margin:8px 0 0">${isCo?t("You can see every conversation. You can reply in your own threads; others' threads are read-only.","Vous voyez toutes les conversations. Vous répondez dans vos fils ; ceux des autres sont en lecture seule."):t("Conversations with students enrolled in your modules.","Conversations avec les étudiants inscrits à vos modules.")}</p></div>`));
+  const listCard=el(`<div class="card"><h3 style="margin-top:0">${t("Conversations","Conversations")} (${threadList.length})</h3><div id="chList"></div></div>`);
+  const panel=el(`<div class="card"><div id="chHdr" class="muted small">${t("Pick a conversation.","Choisissez une conversation.")}</div>
+    <div id="chThread" style="max-height:340px;overflow:auto;margin:10px 0;padding:4px"></div>
+    <div class="row"><textarea id="chBody" placeholder="${t("Write a reply…","Écrire une réponse…")}" style="${taStyle}" disabled></textarea><button class="sm" id="chSend" disabled>${t("Send","Envoyer")}</button></div>
+    <div id="chErr"></div></div>`);
+  v.appendChild(listCard); v.appendChild(panel);
+  const cl=$("#chList");
+  if(!threadList.length) cl.appendChild(el(`<div class="empty">${t("No conversations yet.","Aucune conversation.")}</div>`));
+  let CUR=null;
+  function openThread(student_id, staff_id){
+    CUR={student_id, staff_id};
+    const mine = staff_id===ME.id;
+    const th=threads[student_id+"|"+staff_id];
+    $("#chHdr").innerHTML=`<strong>${esc(titleCase(stuName[student_id]||"?"))}</strong> ↔ ${esc(staffName[staff_id]||"?")}${mine?"":` <span class="pill late">${t("read-only","lecture seule")}</span>`}`;
+    $("#chThread").innerHTML=chatBubbles(th?th.msgs:[], "staff");
+    $("#chThread").scrollTop=$("#chThread").scrollHeight;
+    $("#chSend").disabled=!mine; $("#chBody").disabled=!mine;
+  }
+  threadList.forEach(th=>{ const last=th.msgs[th.msgs.length-1];
+    const b=el(`<div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding:8px 0;cursor:pointer">
+      <div style="min-width:0"><strong>${esc(titleCase(stuName[th.student_id]||"?"))}</strong> <span class="muted small">↔ ${esc(staffName[th.staff_id]||"?")}</span><br><span class="muted small">${esc((last.body||"").slice(0,60))}</span></div>
+      <span class="muted small">${fmt(last.created_at)}</span></div>`);
+    b.onclick=()=>openThread(th.student_id, th.staff_id); cl.appendChild(b); });
+  $("#chNewGo").onclick=()=>{ const sid=$("#chNew").value; if(!sid)return;
+    const key=sid+"|"+ME.id; if(!threads[key]) threads[key]={student_id:sid, staff_id:ME.id, msgs:[]};
+    openThread(sid, ME.id); };
+  $("#chSend").onclick=async()=>{ if(!CUR||CUR.staff_id!==ME.id)return; const body=$("#chBody").value.trim(); if(!body)return;
+    const { error }=await sb.from("student_messages").insert({ student_id:CUR.student_id, staff_id:ME.id, sender_role:"staff", sender_id:ME.id, body });
+    if(error){ $("#chErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    $("#chBody").value=""; $("#chErr").innerHTML="";
+    const { data:rows2 }=await sb.from("student_messages").select("*").eq("student_id",CUR.student_id).eq("staff_id",ME.id).order("created_at");
+    threads[CUR.student_id+"|"+ME.id]={student_id:CUR.student_id, staff_id:ME.id, msgs:rows2||[]};
+    openThread(CUR.student_id, ME.id);
+  };
 }
 
 /* ====================== CALENDAR ====================== */
