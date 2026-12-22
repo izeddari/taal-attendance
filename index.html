@@ -1830,7 +1830,7 @@ async function viewStaff(v){
       <select id="promRole" class="sm"><option value="teacher">${t("teacher","enseignant")}</option><option value="coordinator">${t("coordinator","coordinateur")}</option></select>
       <button class="sm" id="promGo">${t("Promote to staff","Promouvoir")}</button>
     </div><div id="promErr"></div>
-    <table><thead><tr><th>${t("Name","Nom")}</th><th>${t("Email","E-mail")}</th><th>${t("Role","Rôle")}</th><th>${t("Status","Statut")}</th></tr></thead><tbody id="pBody"></tbody></table>
+    <table><thead><tr><th>${t("Name","Nom")}</th><th>${t("Email","E-mail")}</th><th>${t("Role","Rôle")}</th><th>${t("Status","Statut")}</th><th></th></tr></thead><tbody id="pBody"></tbody></table>
   </div>`));
   $("#promGo").onclick=async()=>{
     const email=$("#promEmail").value.trim().toLowerCase(), r=$("#promRole").value, eb=$("#promErr");
@@ -1842,16 +1842,29 @@ async function viewStaff(v){
   };
   const b=$("#pBody");
   staff.forEach(p=>{
-    const tr=el(`<tr><td></td><td class="muted small">${esc(p.email||"")}</td><td></td><td class="muted small">${esc(p.status||"active")}</td></tr>`);
+    const tr=el(`<tr><td></td><td class="muted small">${esc(p.email||"")}</td><td></td><td class="muted small">${esc(p.status||"active")}</td><td></td></tr>`);
     const name=el(`<input class="sm" value="${esc(p.full_name||"")}" style="min-width:140px">`);
     name.onchange=async()=>{ await sb.from("profiles").update({full_name:name.value.trim()}).eq("id",p.id); };
     tr.children[0].appendChild(name);
     const role=el(`<select class="sm"><option value="teacher">${t("teacher","enseignant")}</option><option value="coordinator">${t("coordinator","coordinateur")}</option></select>`);
     role.value=p.role; role.onchange=async()=>{ const {error}=await sb.from("profiles").update({role:role.value}).eq("id",p.id); if(error){alert(error.message);role.value=p.role;} };
     tr.children[2].appendChild(role);
+    if(p.id!==ME.id){
+      const del=el(`<button class="sm danger">${t("Delete","Supprimer")}</button>`);
+      del.onclick=async()=>{
+        if(!confirm(t("Delete "+(p.full_name||p.email)+" completely? This removes their account, their chats and their class rooms. Their modules become unassigned; attendance records are kept. This cannot be undone.",(LANG==="fr"?("Supprimer définitivement "+(p.full_name||p.email)+" ? Cela supprime son compte, ses conversations et ses salles de classe. Ses modules deviennent non attribués ; les présences sont conservées. Action irréversible."):null)))) return;
+        del.disabled=true; del.textContent=t("Deleting…","Suppression…");
+        const { data, error }=await sb.functions.invoke("delete-staff",{ body:{ id:p.id } });
+        if(error || (data && data.ok===false)){ alert((data&&data.error)||(error&&error.message)||t("Delete failed","Échec de la suppression")); del.disabled=false; del.textContent=t("Delete","Supprimer"); return; }
+        viewStaff(v);
+      };
+      tr.children[4].appendChild(del);
+    } else {
+      tr.children[4].appendChild(el(`<span class="muted small">${t("you","vous")}</span>`));
+    }
     b.appendChild(tr);
   });
-  if(!staff.length) b.appendChild(el(`<tr><td colspan="4"><div class="empty">${t("No staff accounts yet.","Aucun compte professeur pour l’instant.")}</div></td></tr>`));
+  if(!staff.length) b.appendChild(el(`<tr><td colspan="5"><div class="empty">${t("No staff accounts yet.","Aucun compte professeur pour l’instant.")}</div></td></tr>`));
 }
 
 /* ====================== TIMETABLE ====================== */
