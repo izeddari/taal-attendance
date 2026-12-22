@@ -174,7 +174,23 @@ async function boot(){
   ME = prof;
   const { data:st } = await sb.from("settings").select("current_academic_year").eq("id",1).single();
   if(st && st.current_academic_year) AY = st.current_academic_year;
+  if(ME.role==="student"){ return routeStudent(); }
   renderApp();
+}
+async function signupWindowOpen(){
+  const { data } = await sb.from("settings").select("signup_open_from,signup_open_until").eq("id",1).single();
+  if(!data||!data.signup_open_from||!data.signup_open_until) return false;
+  const now=Date.now();
+  return now>=new Date(data.signup_open_from).getTime() && now<=new Date(data.signup_open_until).getTime();
+}
+async function routeStudent(){
+  if(ME.status==="active"){ return renderStudentApp(); }
+  const { data:reqs } = await sb.from("signup_requests").select("*").eq("user_id",ME.id).order("created_at",{ascending:false}).limit(1);
+  const req = reqs && reqs[0];
+  if(req && req.status==="pending"){ return renderPending(req); }
+  const open = await signupWindowOpen();
+  if(req && req.status==="rejected" && !open){ return renderPending(req); }
+  renderRegister(req||null, open);
 }
 sb.auth.onAuthStateChange((e,s)=>{
   if(e==="PASSWORD_RECOVERY"){ renderResetPassword(); return; }
@@ -198,11 +214,14 @@ function renderLogin(msg){
         <label>${t("Password","Mot de passe")}</label><input id="pw" type="password" autocomplete="current-password">
         <div style="margin-top:16px"><button id="go" style="width:100%">${t("Sign in","Se connecter")}</button></div>
         <div style="text-align:center;margin-top:12px"><a href="#" id="forgot" class="small" style="color:var(--brand);text-decoration:none">${t("Forgot password?","Mot de passe oublié ?")}</a></div>
+        <hr style="border:none;border-top:1px solid var(--line,#e5e7eb);margin:14px 0 10px">
+        <div style="text-align:center"><span class="muted small">${t("Student? ","Étudiant ? ")}</span><a href="#" id="signup" class="small" style="color:var(--brand);text-decoration:none;font-weight:600">${t("Create an account","Créer un compte")}</a></div>
       </div>
       <div style="text-align:center;color:var(--muted);font-size:11.5px;margin-top:16px">© TAAL 2027</div>
     </div>`));
   wireLangToggle();
   $("#go").onclick = doLogin;
+  $("#signup").onclick = (e)=>{ e.preventDefault(); renderSignup(); };
   $("#pw").addEventListener("keydown",e=>{ if(e.key==="Enter") doLogin(); });
   $("#forgot").onclick = async(e)=>{
     e.preventDefault();
@@ -251,6 +270,122 @@ async function doLogin(){
   boot();
 }
 async function logout(){ await sb.auth.signOut(); }
+
+/* ================= STUDENT SIGN-UP / REGISTRATION ============= */
+function loginCardShell(inner){
+  document.body.innerHTML = `<div id="app"></div>`;
+  $("#app").appendChild(el(`<div class="login"><div class="card" style="max-width:460px">
+    <div style="text-align:center;margin-bottom:10px"><img src="https://flshr-um5.ac.ma/sites/default/files/Logo01.png" alt="FLSH" style="height:54px;object-fit:contain" onerror="this.style.display='none'"></div>
+    <div style="text-align:center;margin-bottom:12px">${langToggleHTML()}</div>
+    ${inner}
+  </div><div style="text-align:center;color:var(--muted);font-size:11.5px;margin-top:16px">© TAAL 2027</div></div>`));
+  wireLangToggle();
+}
+function renderSignup(){
+  loginCardShell(`
+    <h2 style="text-align:center;margin:0 0 6px">${t("Create a student account","Créer un compte étudiant")}</h2>
+    <p class="muted small">${t("Use your university email if you have one. You'll confirm your email, then complete your registration. New accounts are approved by the coordinator.","Utilisez votre e-mail universitaire si vous en avez un. Vous confirmerez votre e-mail, puis compléterez votre inscription. Les nouveaux comptes sont validés par le coordinateur.")}</p>
+    <div id="suErr"></div>
+    <label>${t("Email","E-mail")}</label><input id="suEmail" type="email" autocomplete="username">
+    <label>${t("Password","Mot de passe")}</label><input id="suPw" type="password" autocomplete="new-password">
+    <label>${t("Confirm password","Confirmer le mot de passe")}</label><input id="suPw2" type="password" autocomplete="new-password">
+    <div style="margin-top:16px"><button id="suGo" style="width:100%">${t("Create account","Créer le compte")}</button></div>
+    <div style="text-align:center;margin-top:12px"><a href="#" id="suBack" class="small" style="color:var(--brand);text-decoration:none">${t("Back to sign in","Retour à la connexion")}</a></div>`);
+  $("#suBack").onclick=(e)=>{ e.preventDefault(); renderLogin(); };
+  $("#suGo").onclick=async()=>{
+    const email=$("#suEmail").value.trim(), p=$("#suPw").value, p2=$("#suPw2").value, eb=$("#suErr");
+    if(!email){ eb.innerHTML=`<div class="err">${t("Email required.","E-mail requis.")}</div>`; return; }
+    if(p.length<6){ eb.innerHTML=`<div class="err">${t("Password must be at least 6 characters.","Au moins 6 caractères.")}</div>`; return; }
+    if(p!==p2){ eb.innerHTML=`<div class="err">${t("The two passwords don't match.","Les deux mots de passe ne correspondent pas.")}</div>`; return; }
+    $("#suGo").disabled=true; eb.innerHTML=`<div class="muted small">${t("Creating…","Création…")}</div>`;
+    const { error }=await sb.auth.signUp({ email, password:p, options:{ emailRedirectTo: location.origin+location.pathname } });
+    if(error){ $("#suGo").disabled=false; eb.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    loginCardShell(`<h2 style="text-align:center">${t("Check your email","Vérifiez votre e-mail")}</h2>
+      <p class="muted small" style="text-align:center">${t("We sent a confirmation link to","Nous avons envoyé un lien de confirmation à")} <strong>${esc(email)}</strong>. ${t("Open it on this site, then sign in to finish your registration.","Ouvrez-le sur ce site, puis connectez-vous pour terminer votre inscription.")}</p>
+      <div style="text-align:center;margin-top:14px"><a href="#" id="suDone" class="small" style="color:var(--brand)">${t("Back to sign in","Retour à la connexion")}</a></div>`);
+    $("#suDone").onclick=(e)=>{ e.preventDefault(); renderLogin(); };
+  };
+}
+function renderRegister(prevReq, open){
+  const rejected = prevReq && prevReq.status==="rejected";
+  loginCardShell(`
+    <h2 style="text-align:center;margin:0 0 4px">${t("Complete your registration","Compléter votre inscription")}</h2>
+    <p class="muted small" style="text-align:center">${t("Signed in as","Connecté·e en tant que")} ${esc(ME.email)}</p>
+    ${rejected?`<div class="err">${t("Your previous request was declined.","Votre demande précédente a été refusée.")}${prevReq.note?" — "+esc(prevReq.note):""}</div>`:""}
+    ${open?"":`<div class="err">${t("Sign-up is currently closed. Please contact the coordinator.","Les inscriptions sont actuellement fermées. Contactez le coordinateur.")}</div>`}
+    <div id="regErr"></div>
+    <label>${t("Apogee number","Numéro Apogée")}</label><input id="regApogee" inputmode="numeric">
+    <label>${t("Full name","Nom complet")}</label><input id="regName" value="${esc(ME.full_name||"")}">
+    <label>${t("Your photo","Votre photo")}</label><input id="regPhoto" type="file" accept="image/*">
+    <div id="regPrev" style="margin:8px 0"></div>
+    <label style="display:block;margin:10px 0;font-size:13px"><input type="checkbox" id="regC1" style="width:auto;margin-right:6px">${t("I consent to my photo being used in the app's attendance records.","Je consens à l’utilisation de ma photo dans les listes de présence de l’application.")}</label>
+    <label style="display:block;margin:10px 0;font-size:13px"><input type="checkbox" id="regC2" style="width:auto;margin-right:6px">${t("I consent to my photo being used in the alumni directory.","Je consens à l’utilisation de ma photo dans l’annuaire des anciens.")}</label>
+    <div style="margin-top:16px"><button id="regGo" style="width:100%" ${open?"":"disabled"}>${t("Submit for approval","Soumettre pour validation")}</button></div>
+    <div style="text-align:center;margin-top:12px"><a href="#" id="regOut" class="small" style="color:var(--brand)">${t("Sign out","Déconnexion")}</a></div>`);
+  $("#regOut").onclick=(e)=>{ e.preventDefault(); logout(); };
+  $("#regPhoto").onchange=()=>{ const f=$("#regPhoto").files[0]; if(!f)return; const u=URL.createObjectURL(f); $("#regPrev").innerHTML=`<img src="${u}" style="height:90px;border-radius:8px;object-fit:cover">`; };
+  $("#regGo").onclick=async()=>{
+    const apogee=$("#regApogee").value.trim(), name=$("#regName").value.trim(), eb=$("#regErr");
+    const c1=$("#regC1").checked, c2=$("#regC2").checked, f=$("#regPhoto").files[0];
+    if(!apogee||!name){ eb.innerHTML=`<div class="err">${t("Apogee and name are required.","Numéro Apogée et nom requis.")}</div>`; return; }
+    $("#regGo").disabled=true; eb.innerHTML=`<div class="muted small">${t("Submitting…","Envoi…")}</div>`;
+    let photo_path=null;
+    try{
+      if(f){ const blob=await resizePhoto(f); photo_path=`signup/${ME.id}/photo.jpg`;
+        const up=await sb.storage.from(PHOTO_BUCKET).upload(photo_path, blob, {upsert:true, contentType:"image/jpeg"});
+        if(up.error) throw up.error; }
+      const { data, error }=await sb.from("signup_requests").insert({ user_id:ME.id, apogee, full_name:name, email:ME.email, photo_path,
+        consent_attendance:c1, consent_alumni:c2, consent_at:(c1||c2)?new Date().toISOString():null }).select().single();
+      if(error) throw error;
+      renderPending(data);
+    }catch(e){ $("#regGo").disabled=false; eb.innerHTML=`<div class="err">${esc(e.message||e)}</div>`; }
+  };
+}
+function renderPending(req){
+  const rejected = req && req.status==="rejected";
+  loginCardShell(`
+    <h2 style="text-align:center;margin:0 0 6px">${rejected?t("Registration declined","Inscription refusée"):t("Awaiting approval","En attente de validation")}</h2>
+    <p class="muted small" style="text-align:center">${rejected
+      ? (t("Your request was declined.","Votre demande a été refusée.")+(req&&req.note?" "+esc(req.note):""))
+      : t("Your registration is pending the coordinator's approval. You'll be able to see your records once it's approved.","Votre inscription est en attente de validation par le coordinateur. Vous pourrez consulter vos données une fois validée.")}</p>
+    <div style="margin-top:16px"><button id="pendRefresh" style="width:100%">${t("Check again","Vérifier à nouveau")}</button></div>
+    <div style="text-align:center;margin-top:12px"><a href="#" id="pendOut" class="small" style="color:var(--brand)">${t("Sign out","Déconnexion")}</a></div>`);
+  $("#pendRefresh").onclick=()=>boot();
+  $("#pendOut").onclick=(e)=>{ e.preventDefault(); logout(); };
+}
+async function renderStudentApp(){
+  const { data:me } = await sb.from("students").select("*").eq("user_id",ME.id).maybeSingle();
+  document.body.innerHTML = `<div id="app"></div>`;
+  $("#app").appendChild(el(`<div>
+    <header>
+      <div class="hbrand">
+        <img class="brandlogo" src="https://flshr-um5.ac.ma/sites/default/files/Logo01.png" alt="FLSH" onerror="this.style.display='none'">
+        <div style="min-width:0"><h1>Theoretical &amp; Applied Linguistics</h1>
+          <div class="subttl">${t("Master · English Dept · FLSH, UM5 – Rabat","Master · Dépt d’anglais · FLSH, UM5 – Rabat")}</div></div>
+      </div>
+      <div class="hctrl">
+        <span class="who">${esc(ME.full_name||ME.email)} · ${t("Student","Étudiant")}</span>
+        ${langToggleHTML()}
+        <button class="sm ghost" id="chpw">${t("Change password","Mot de passe")}</button>
+        <button class="sm ghost" id="out">${t("Sign out","Déconnexion")}</button>
+      </div>
+    </header>
+    <div class="wrap">
+      <div class="card">
+        <h2>${t("Welcome","Bienvenue")}, ${esc(titleCase(me?me.full_name:ME.full_name))}</h2>
+        <p class="muted small">${t("Your account is active. Your profile, attendance records and messages will appear here as they're added.","Votre compte est actif. Votre profil, vos présences et vos messages apparaîtront ici au fur et à mesure.")}</p>
+        ${me?`<table style="margin-top:10px"><tbody>
+          <tr><td class="muted small">${t("Apogee","Apogée")}</td><td>${esc(me.student_code||"—")}</td></tr>
+          <tr><td class="muted small">${t("Email","E-mail")}</td><td>${esc(me.email||ME.email)}</td></tr>
+          <tr><td class="muted small">${t("Year","Année")}</td><td>${esc(me.year_group||"—")}</td></tr>
+        </tbody></table>`:`<div class="err" style="margin-top:10px">${t("Your account isn't linked to a roster record yet. Please contact the coordinator.","Votre compte n’est pas encore lié à un dossier étudiant. Contactez le coordinateur.")}</div>`}
+      </div>
+      <div class="appfoot">© TAAL 2027 · Theoretical &amp; Applied Linguistics · English Dept, FLSH, Université Mohammed V de Rabat</div>
+    </div></div>`));
+  wireLangToggle();
+  $("#out").onclick=logout;
+  $("#chpw").onclick=changePassword;
+}
 
 /* ====================== OFFLINE MARKING ===================== */
 const LS = window.localStorage;
@@ -360,8 +495,8 @@ function renderApp(){
   $("#chpw").onclick = changePassword;
   initNet();
   const tabs = isCo
-    ? [["mark",t("Mark attendance","Saisir les présences")],["dash",t("Dashboard","Tableau de bord")],["reports",t("Reports","Rapports")],["calendar",t("Calendar","Calendrier")],["students",t("Students","Étudiants")],["photos",t("Photos","Photos")],["modules",t("Modules","Modules")],["staff",t("Professors","Professeurs")],["messages",t("Messages","Messages")]]
-    : [["mark",t("Mark attendance","Saisir les présences")],["lookup",t("Student lookup","Recherche d’étudiant")],["messages",t("Messages","Messages")]];
+    ? [["mark",t("Mark attendance","Saisir les présences")],["dash",t("Dashboard","Tableau de bord")],["reports",t("Reports","Rapports")],["timetable",t("Timetable","Emploi du temps")],["calendar",t("Calendar","Calendrier")],["students",t("Students","Étudiants")],["photos",t("Photos","Photos")],["modules",t("Modules","Modules")],["staff",t("Professors","Professeurs")],["signups",t("Sign-ups","Inscriptions")],["messages",t("Messages","Messages")]]
+    : [["mark",t("Mark attendance","Saisir les présences")],["timetable",t("Timetable","Emploi du temps")],["lookup",t("Student lookup","Recherche d’étudiant")],["messages",t("Messages","Messages")]];
   const tbar=$("#tabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>go(k,b); tbar.appendChild(b); });
   renderAYBar();
@@ -389,7 +524,7 @@ function go(key, btn){
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#tabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#view"); v.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
-  ({ mark:viewMark, dash:viewDash, reports:viewReports, calendar:viewCalendar, lookup:viewLookup, students:viewStudents, photos:viewPhotos, modules:viewModules, staff:viewStaff, messages:viewMessages }[key])(v);
+  ({ mark:viewMark, dash:viewDash, reports:viewReports, timetable:viewTimetable, calendar:viewCalendar, lookup:viewLookup, students:viewStudents, photos:viewPhotos, modules:viewModules, staff:viewStaff, signups:viewSignups, messages:viewMessages }[key])(v);
 }
 
 /* =================== MARK ATTENDANCE =================== */
@@ -551,6 +686,32 @@ async function loadSessions(moduleId){
     openRoster(s, moduleId);
   }
   render();
+  // ---- make-up / extra session (hard-blocked on time conflict) ----
+  const mu=el(`<div class="card" style="margin-top:10px">
+    <h3 style="margin:0 0 8px">${t("Make-up / extra session","Séance de rattrapage / supplémentaire")}</h3>
+    <div class="row">
+      <input id="muDate" type="date" class="sm" style="min-width:150px">
+      <input id="muStart" class="sm" placeholder="${t("Start 10:00","Début 10:00")}" style="width:110px">
+      <input id="muEnd" class="sm" placeholder="${t("End 12:00","Fin 12:00")}" style="width:110px">
+      <select id="muType" class="sm"><option value="Make-up">${t("Make-up","Rattrapage")}</option><option value="Extra">${t("Extra","Supplémentaire")}</option></select>
+      <button class="sm" id="muAdd">${t("Add","Ajouter")}</button>
+    </div>
+    <div id="muErr"></div>
+    <p class="muted small" style="margin:8px 0 0">${t("An extra class outside the weekly timetable. The time must not overlap any class scheduled that day (single room).","Une séance hors emploi du temps hebdomadaire. L’horaire ne doit chevaucher aucune séance prévue ce jour-là (salle unique).")}</p>
+  </div>`);
+  w.appendChild(mu);
+  $("#muAdd").onclick=async()=>{
+    const ds=$("#muDate").value, st=normTime($("#muStart").value), en=normTime($("#muEnd").value), typ=$("#muType").value, eb=$("#muErr");
+    if(!ds||st===null||en===null){ eb.innerHTML=`<div class="err">${t("Date, start and end time are required.","Date, heure de début et de fin requises.")}</div>`; return; }
+    if(en<=st){ eb.innerHTML=`<div class="err">${t("End time must be after start time.","L’heure de fin doit suivre l’heure de début.")}</div>`; return; }
+    eb.innerHTML=`<div class="muted small">${t("Checking…","Vérification…")}</div>`;
+    const conf=await makeupConflict(ds,st,en);
+    if(conf&&conf.error){ eb.innerHTML=`<div class="err">${esc(conf.error)}</div>`; return; }
+    if(conf){ eb.innerHTML=`<div class="err">${t("Clashes with","Chevauche")} ${esc(conf.name||"?")} (${conf.from}–${conf.to}) — ${t("pick another time.","choisissez un autre horaire.")}</div>`; return; }
+    const { data, error } = await sb.from("sessions").insert({module_id:moduleId, session_date:ds, academic_year:AY, start_time:st, end_time:en, topic:typ}).select().single();
+    if(error){ eb.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    openRoster(data, moduleId);
+  };
 }
 async function openRoster(session, moduleId){
   const mod = CACHE.mods[moduleId];
@@ -1380,17 +1541,30 @@ async function viewModules(v){
 
 /* ====================== PROFESSORS ==================== */
 async function viewStaff(v){
-  const { data:staff, error } = await sb.from("profiles").select("*").order("role").order("full_name");
+  const { data:staff, error } = await sb.from("profiles").select("*").in("role",["teacher","coordinator"]).order("role").order("full_name");
   v.innerHTML="";
   if(error) return v.innerHTML=`<div class="card err">${esc(error.message)}</div>`;
   v.appendChild(el(`<div class="card">
     <h2>${t("Professors","Professeurs")}</h2>
-    <p class="muted small">${t("Accounts are created in Supabase (Authentication → Users). Each person appears here after their first sign-in. You can set names and roles.","Les comptes sont créés dans Supabase (Authentication → Users). Chaque personne apparaît ici après sa première connexion. Vous pouvez définir les noms et les rôles.")}</p>
-    <table><thead><tr><th>${t("Name","Nom")}</th><th>${t("Email","E-mail")}</th><th>${t("Role","Rôle")}</th></tr></thead><tbody id="pBody"></tbody></table>
+    <p class="muted small">${t("New accounts now start as pending students. To add a professor, create their account (or have them sign up), then promote it below by email.","Les nouveaux comptes démarrent comme étudiants en attente. Pour ajouter un professeur, créez son compte (ou faites-le s’inscrire), puis promouvez-le ci-dessous par e-mail.")}</p>
+    <div class="row" style="margin:8px 0 12px">
+      <input id="promEmail" type="email" placeholder="${t("account email","e-mail du compte")}" style="flex:2;min-width:160px">
+      <select id="promRole" class="sm"><option value="teacher">${t("teacher","enseignant")}</option><option value="coordinator">${t("coordinator","coordinateur")}</option></select>
+      <button class="sm" id="promGo">${t("Promote to staff","Promouvoir")}</button>
+    </div><div id="promErr"></div>
+    <table><thead><tr><th>${t("Name","Nom")}</th><th>${t("Email","E-mail")}</th><th>${t("Role","Rôle")}</th><th>${t("Status","Statut")}</th></tr></thead><tbody id="pBody"></tbody></table>
   </div>`));
+  $("#promGo").onclick=async()=>{
+    const email=$("#promEmail").value.trim().toLowerCase(), r=$("#promRole").value, eb=$("#promErr");
+    if(!email){ eb.innerHTML=`<div class="err">${t("Enter the account's email.","Saisissez l’e-mail du compte.")}</div>`; return; }
+    const { data:rows, error }=await sb.from("profiles").update({role:r, status:"active"}).ilike("email",email).select();
+    if(error){ eb.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    if(!rows||!rows.length){ eb.innerHTML=`<div class="err">${t("No account with that email has signed in yet.","Aucun compte avec cet e-mail ne s’est encore connecté.")}</div>`; return; }
+    viewStaff(v);
+  };
   const b=$("#pBody");
   staff.forEach(p=>{
-    const tr=el(`<tr><td></td><td class="muted small">${esc(p.email||"")}</td><td></td></tr>`);
+    const tr=el(`<tr><td></td><td class="muted small">${esc(p.email||"")}</td><td></td><td class="muted small">${esc(p.status||"active")}</td></tr>`);
     const name=el(`<input class="sm" value="${esc(p.full_name||"")}" style="min-width:140px">`);
     name.onchange=async()=>{ await sb.from("profiles").update({full_name:name.value.trim()}).eq("id",p.id); };
     tr.children[0].appendChild(name);
@@ -1399,7 +1573,227 @@ async function viewStaff(v){
     tr.children[2].appendChild(role);
     b.appendChild(tr);
   });
-  if(!staff.length) b.appendChild(el(`<tr><td colspan="3"><div class="empty">${t("No one has signed in yet.","Personne ne s’est encore connecté.")}</div></td></tr>`));
+  if(!staff.length) b.appendChild(el(`<tr><td colspan="4"><div class="empty">${t("No staff accounts yet.","Aucun compte professeur pour l’instant.")}</div></td></tr>`));
+}
+
+/* ====================== TIMETABLE ====================== */
+/* weekday stored as JS getDay(): 0=Sun .. 6=Sat */
+const WD_ORDER=[1,2,3,4,5,6,0];
+const WD_LABEL={0:["Sun","Dim"],1:["Mon","Lun"],2:["Tue","Mar"],3:["Wed","Mer"],4:["Thu","Jeu"],5:["Fri","Ven"],6:["Sat","Sam"]};
+function wdName(n){ const p=WD_LABEL[n]; return p?t(p[0],p[1]):String(n); }
+function wdOptions(sel){ return WD_ORDER.map(n=>`<option value="${n}" ${n===sel?"selected":""}>${wdName(n)}</option>`).join(""); }
+function parseWeekday(s){ s=(s||"").trim().toLowerCase(); if(s==="")return null; if(/^[0-6]$/.test(s))return +s;
+  const map={sun:0,dim:0,dimanche:0,sunday:0,mon:1,lun:1,lundi:1,monday:1,tue:2,tues:2,mar:2,mardi:2,tuesday:2,wed:3,mer:3,mercredi:3,wednesday:3,thu:4,thur:4,thurs:4,jeu:4,jeudi:4,thursday:4,fri:5,ven:5,vendredi:5,friday:5,sat:6,sam:6,samedi:6,saturday:6};
+  return (s in map)?map[s]:null; }
+function normTime(s){ s=(s||"").trim(); if(!s)return null; const m=s.match(/^(\d{1,2})(?::(\d{2}))?$/); if(!m)return null; const h=+m[1], mi=m[2]?+m[2]:0; if(h>23||mi>59)return null; return String(h).padStart(2,"0")+":"+String(mi).padStart(2,"0"); }
+function tOverlap(a1,a2,b1,b2){ return a1<b2 && b1<a2; }
+/* conflict = overlapping a timetable slot on that weekday OR a session already placed that day (single room).
+   Runs server-side (SECURITY DEFINER RPC) so clashes with OTHER teachers' sessions are caught too,
+   without exposing their session data. Returns {name,from,to} or null; {error} on failure. */
+async function makeupConflict(ds, st, en){
+  const { data, error } = await sb.rpc("session_time_conflict", { p_date: ds, p_start: st, p_end: en });
+  if(error) return {error:error.message};
+  if(data && data.length){ const r=data[0]; return {name:r.module_name, from:r.from_time, to:r.to_time}; }
+  return null;
+}
+async function viewTimetable(v){
+  const isCo=effCoord(), myId=effId();
+  const [{data:modules},{data:slots},{data:kds}]=await Promise.all([
+    sb.from("modules").select("*").order("semester").order("code"),
+    sb.from("timetable_slots").select("*").eq("academic_year",AY),
+    sb.from("key_dates").select("*").eq("academic_year",AY)
+  ]);
+  const modById={}; (modules||[]).forEach(m=>modById[m.id]=m);
+  (slots||[]).sort((a,b)=>{ const oa=WD_ORDER.indexOf(a.weekday), ob=WD_ORDER.indexOf(b.weekday); if(oa!==ob)return oa-ob; return (a.start_time||"").localeCompare(b.start_time||""); });
+  v.innerHTML="";
+
+  /* ---- weekly grid (everyone; shared room) ---- */
+  const grid=el(`<div class="card"><h2>${t("Weekly timetable","Emploi du temps hebdomadaire")} — ${esc(AY)}</h2>
+    <table><thead><tr><th>${t("Day","Jour")}</th><th>${t("Time","Horaire")}</th><th>${t("Module","Module")}</th><th>${t("Sem","Sem")}</th><th>${isCo?"":t("Instructor","Enseignant")}</th></tr></thead><tbody id="ttBody"></tbody></table>
+    <p class="muted small" style="margin:8px 0 0">${t("One shared room — times must not overlap. Your own modules are highlighted.","Salle unique — les horaires ne doivent pas se chevaucher. Vos modules sont surlignés.")}</p></div>`);
+  v.appendChild(grid);
+  const tb=$("#ttBody");
+  if(!slots||!slots.length) tb.appendChild(el(`<tr><td colspan="5"><div class="empty">${t("No slots yet.","Aucun créneau pour l’instant.")}</div></td></tr>`));
+  (slots||[]).forEach(s=>{
+    const m=modById[s.module_id]||{}; const mine=m.teacher_id&&m.teacher_id===myId;
+    const tr=el(`<tr${mine?' style="background:rgba(18,48,107,.06)"':''}></tr>`);
+    if(isCo){
+      const wd=el(`<select class="sm">${wdOptions(s.weekday)}</select>`);
+      wd.onchange=async()=>{ await sb.from("timetable_slots").update({weekday:+wd.value}).eq("id",s.id); viewTimetable(v); };
+      const si=el(`<input class="sm" value="${esc((s.start_time||'').slice(0,5))}" style="width:66px">`);
+      si.onchange=async()=>{ const nv=normTime(si.value); if(nv===null){si.value=(s.start_time||'').slice(0,5);return;} await sb.from("timetable_slots").update({start_time:nv}).eq("id",s.id); s.start_time=nv; };
+      const ei=el(`<input class="sm" value="${esc((s.end_time||'').slice(0,5))}" style="width:66px">`);
+      ei.onchange=async()=>{ const nv=normTime(ei.value); if(nv===null){ei.value=(s.end_time||'').slice(0,5);return;} await sb.from("timetable_slots").update({end_time:nv}).eq("id",s.id); s.end_time=nv; };
+      const del=el(`<button class="sm danger">${t("Del","Suppr")}</button>`);
+      del.onclick=async()=>{ if(!confirm(t("Delete this slot? Sessions already generated are kept.",(LANG==="fr"?"Supprimer ce créneau ? Les séances déjà générées sont conservées.":null))))return; await sb.from("timetable_slots").delete().eq("id",s.id); viewTimetable(v); };
+      const c0=el(`<td></td>`); c0.appendChild(wd);
+      const c1=el(`<td></td>`); c1.appendChild(si); c1.appendChild(el(`<span class="muted"> – </span>`)); c1.appendChild(ei);
+      tr.appendChild(c0); tr.appendChild(c1);
+      tr.appendChild(el(`<td>${esc(m.name||"?")}${m.code?` <span class="muted small">(${esc(m.code)})</span>`:""}</td>`));
+      tr.appendChild(el(`<td class="muted">${esc(m.semester||"")}</td>`));
+      const ca=el(`<td></td>`); ca.appendChild(del); tr.appendChild(ca);
+    } else {
+      tr.innerHTML=`<td>${esc(wdName(s.weekday))}</td><td class="muted small">${esc((s.start_time||'').slice(0,5))}–${esc((s.end_time||'').slice(0,5))}</td><td>${esc(m.name||"?")}</td><td class="muted">${esc(m.semester||"")}</td><td class="muted small">${esc(m.teacher_name||"")}</td>`;
+    }
+    tb.appendChild(tr);
+  });
+  if(!isCo) return;  /* teachers: read-only */
+
+  /* ---- add a single slot ---- */
+  const modOpts=(modules||[]).map(m=>`<option value="${m.id}">${esc((m.code?m.code+" · ":"")+m.name)} [${esc(m.semester)}]</option>`).join("");
+  v.appendChild(el(`<div class="card"><h2>${t("Add a slot","Ajouter un créneau")}</h2>
+    <div class="row">
+      <select id="ttMod" style="flex:2;min-width:180px">${modOpts}</select>
+      <select id="ttWd" style="flex:1;min-width:100px">${wdOptions(1)}</select>
+      <input id="ttStart" class="sm" placeholder="10:00" style="width:90px">
+      <input id="ttEnd" class="sm" placeholder="12:00" style="width:90px">
+      <button class="sm" id="ttAdd">${t("Add","Ajouter")}</button>
+    </div><div id="ttErr"></div></div>`));
+  $("#ttAdd").onclick=async()=>{
+    const module_id=$("#ttMod").value, weekday=+$("#ttWd").value, st=normTime($("#ttStart").value), en=normTime($("#ttEnd").value), eb=$("#ttErr");
+    if(!module_id||st===null||en===null){ eb.innerHTML=`<div class="err">${t("Module, start and end time are required.","Module, heure de début et de fin requis.")}</div>`; return; }
+    if(en<=st){ eb.innerHTML=`<div class="err">${t("End time must be after start time.","L’heure de fin doit suivre l’heure de début.")}</div>`; return; }
+    const { error }=await sb.from("timetable_slots").insert({module_id,weekday,start_time:st,end_time:en,academic_year:AY,semester:(modById[module_id]||{}).semester||"S1"});
+    if(error){ eb.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    viewTimetable(v);
+  };
+
+  /* ---- bulk add ---- */
+  v.appendChild(el(`<div class="card"><h2>${t("Bulk add","Ajout en lot")}</h2>
+    <p class="muted small" style="margin:0 0 8px">${t("One line per slot: code, day, start, end — e.g. TAAL101, Monday, 10:00, 12:00","Une ligne par créneau : code, jour, début, fin — ex. TAAL101, lundi, 10:00, 12:00")}</p>
+    <textarea id="ttBulk" rows="5" style="width:100%;box-sizing:border-box" placeholder="TAAL101, Monday, 10:00, 12:00"></textarea>
+    <div class="row" style="margin-top:8px"><button class="sm" id="ttBulkAdd">${t("Add all","Tout ajouter")}</button></div>
+    <div id="ttBulkErr"></div></div>`));
+  $("#ttBulkAdd").onclick=async()=>{
+    const lines=$("#ttBulk").value.split("\n").map(x=>x.trim()).filter(Boolean);
+    const byCode={}; (modules||[]).forEach(m=>{ if(m.code) byCode[m.code.toLowerCase()]=m; });
+    const rows=[],errs=[];
+    lines.forEach((ln,i)=>{ const p=ln.split(/[,;\t]/).map(x=>x.trim());
+      if(p.length<4){ errs.push((i+1)+": "+t("need 4 fields","4 champs requis")); return; }
+      const m=byCode[(p[0]||"").toLowerCase()]; if(!m){ errs.push((i+1)+": "+t("unknown code","code inconnu")+" "+p[0]); return; }
+      const wd=parseWeekday(p[1]); if(wd===null){ errs.push((i+1)+": "+t("bad day","jour invalide")+" "+p[1]); return; }
+      const st=normTime(p[2]), en=normTime(p[3]); if(st===null||en===null||en<=st){ errs.push((i+1)+": "+t("bad time","horaire invalide")); return; }
+      rows.push({module_id:m.id,weekday:wd,start_time:st,end_time:en,academic_year:AY,semester:m.semester||"S1"});
+    });
+    const eb=$("#ttBulkErr");
+    if(!rows.length){ eb.innerHTML=`<div class="err">${t("Nothing valid to add.","Rien de valide à ajouter.")}${errs.length?"<br>"+esc(errs.join(" · ")):""}</div>`; return; }
+    const { error }=await sb.from("timetable_slots").insert(rows);
+    if(error){ eb.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    if(errs.length) alert(t("Added ","Ajouté ")+rows.length+t(" slot(s). Skipped: "," créneau(x). Ignoré : ")+errs.join(" · "));
+    viewTimetable(v);
+  };
+
+  /* ---- generate sessions ---- */
+  v.appendChild(el(`<div class="card"><h2>${t("Generate sessions","Générer les séances")}</h2>
+    <p class="muted small" style="margin:0 0 8px">${t("Creates dated sessions from the slots across a semester, skipping holidays and any day a module already has a session.","Crée des séances datées à partir des créneaux sur un semestre, en ignorant les jours fériés et tout jour où un module a déjà une séance.")}</p>
+    <div class="row">
+      <select id="gSem" style="min-width:80px"><option>S1</option><option>S2</option><option>S3</option></select>
+      <input id="gStart" type="date" class="sm" style="min-width:150px">
+      <input id="gEnd" type="date" class="sm" style="min-width:150px">
+      <button class="sm" id="gRun">${t("Generate","Générer")}</button>
+    </div>
+    <div id="gInfo" class="muted small" style="margin-top:6px"></div><div id="gErr"></div></div>`));
+  function winFor(sem){ let s=null,e=null; (kds||[]).forEach(d=>{ if(d.semester===sem&&d.date){ if(d.kind==="semester_start")s=d.date; if(d.kind==="semester_end")e=d.date; } }); return {s,e}; }
+  function fillWin(){ const w=winFor($("#gSem").value); $("#gStart").value=w.s||""; $("#gEnd").value=w.e||"";
+    $("#gInfo").textContent=(w.s&&w.e)?t("Dates filled from your Calendar.","Dates issues de votre Calendrier."):t("No semester dates in Calendar — type them here.","Pas de dates de semestre dans le Calendrier — saisissez-les ici."); }
+  $("#gSem").onchange=fillWin; fillWin();
+  $("#gRun").onclick=async()=>{
+    const sem=$("#gSem").value, sD=$("#gStart").value, eD=$("#gEnd").value, eb=$("#gErr");
+    if(!sD||!eD||eD<sD){ eb.innerHTML=`<div class="err">${t("Enter a valid start and end date.","Saisissez une date de début et de fin valides.")}</div>`; return; }
+    const semSlots=(slots||[]).filter(s=>{ const m=modById[s.module_id]; return m && m.semester===sem; });
+    if(!semSlots.length){ eb.innerHTML=`<div class="err">${t("No slots for this semester.","Aucun créneau pour ce semestre.")}</div>`; return; }
+    const holi=new Set((kds||[]).filter(d=>d.kind==="holiday"&&d.date&&d.date>=sD&&d.date<=eD).map(d=>d.date));
+    const modIds=[...new Set(semSlots.map(s=>s.module_id))];
+    const { data:ex }=await sb.from("sessions").select("module_id,session_date").in("module_id",modIds).gte("session_date",sD).lte("session_date",eD);
+    const have=new Set((ex||[]).map(r=>r.module_id+"|"+r.session_date));
+    const rows=[], d1=new Date(eD+"T00:00:00");
+    for(let d=new Date(sD+"T00:00:00"); d<=d1; d.setDate(d.getDate()+1)){
+      const ds=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+      if(holi.has(ds))continue; const dow=d.getDay();
+      semSlots.forEach(s=>{ if(s.weekday!==dow)return; const k=s.module_id+"|"+ds; if(have.has(k))return; have.add(k);
+        rows.push({module_id:s.module_id,session_date:ds,academic_year:AY,slot_id:s.id,start_time:s.start_time,end_time:s.end_time,status:"scheduled"}); });
+    }
+    if(!rows.length){ eb.innerHTML=`<div class="ok">${t("Nothing to generate — all sessions already exist.","Rien à générer — toutes les séances existent déjà.")}</div>`; return; }
+    eb.innerHTML=`<div class="muted small">${t("Creating…","Création…")}</div>`; let done=0;
+    for(let i=0;i<rows.length;i+=200){ const { error }=await sb.from("sessions").insert(rows.slice(i,i+200)); if(error){ eb.innerHTML=`<div class="err">${esc(error.message)} (${done} ${t("created","créées")})</div>`; return; } done+=Math.min(200,rows.length-i); }
+    eb.innerHTML=`<div class="ok">${t("Created ","Créé ")+done+t(" session(s)."," séance(s).")}</div>`;
+  };
+}
+
+/* ====================== SIGN-UPS (coordinator) ====================== */
+async function approveReq(r, override, msg, v){
+  const { error }=await sb.rpc("approve_signup",{ p_request:r.id, p_override:override, p_note:null });
+  if(error){
+    if(/EMAIL_MISMATCH/.test(error.message) && !override){
+      if(confirm(t("The sign-up email doesn't match the roster email. Approve anyway?","L’e-mail d’inscription ne correspond pas à celui de la liste. Valider quand même ?"))) return approveReq(r, true, msg, v);
+      return;
+    }
+    msg.innerHTML=`<div class="err">${esc(error.message)}</div>`; return;
+  }
+  viewSignups(v);
+}
+async function viewSignups(v){
+  const [{data:reqs},{data:setg}]=await Promise.all([
+    sb.from("signup_requests").select("*").eq("status","pending").order("created_at"),
+    sb.from("settings").select("signup_open_from,signup_open_until").eq("id",1).single()
+  ]);
+  const toLocal=(x)=> x ? new Date(new Date(x).getTime()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16) : "";
+  const now=Date.now();
+  const open = setg && setg.signup_open_from && setg.signup_open_until && now>=new Date(setg.signup_open_from).getTime() && now<=new Date(setg.signup_open_until).getTime();
+  v.innerHTML="";
+  v.appendChild(el(`<div class="card"><h2>${t("Sign-up window","Fenêtre d’inscription")}</h2>
+    <p class="muted small">${open?`<span class="pill present">${t("Open","Ouverte")}</span>`:`<span class="pill absent">${t("Closed","Fermée")}</span>`} ${t("Students can register only while the window is open.","Les étudiants ne peuvent s’inscrire que pendant la fenêtre.")}</p>
+    <div class="row">
+      <label class="small">${t("From","Du")} <input id="swFrom" type="datetime-local" class="sm" value="${esc(toLocal(setg&&setg.signup_open_from))}"></label>
+      <label class="small">${t("Until","Au")} <input id="swUntil" type="datetime-local" class="sm" value="${esc(toLocal(setg&&setg.signup_open_until))}"></label>
+      <button class="sm" id="swSave">${t("Save","Enregistrer")}</button>
+      <button class="sm ghost" id="swClear">${t("Close now","Fermer")}</button>
+    </div><div id="swErr"></div></div>`));
+  $("#swSave").onclick=async()=>{ const f=$("#swFrom").value, u=$("#swUntil").value;
+    if(!f||!u||u<=f){ $("#swErr").innerHTML=`<div class="err">${t("Set a valid from/until range.","Définissez une plage valide.")}</div>`; return; }
+    const { error }=await sb.from("settings").update({ signup_open_from:new Date(f).toISOString(), signup_open_until:new Date(u).toISOString() }).eq("id",1);
+    if(error){ $("#swErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; } viewSignups(v); };
+  $("#swClear").onclick=async()=>{ await sb.from("settings").update({ signup_open_from:null, signup_open_until:null }).eq("id",1); viewSignups(v); };
+
+  const card=el(`<div class="card"><h2>${t("Pending students","Étudiants en attente")} (${(reqs||[]).length})</h2><div id="suList"></div></div>`);
+  v.appendChild(card);
+  const list=$("#suList");
+  if(!reqs||!reqs.length){ list.appendChild(el(`<div class="empty">${t("No pending sign-ups.","Aucune inscription en attente.")}</div>`)); return; }
+  const apogees=[...new Set(reqs.map(r=>r.apogee))];
+  const { data:roster }=await sb.from("students").select("student_code,full_name,email,user_id").in("student_code",apogees);
+  const byCode={}; (roster||[]).forEach(s=>byCode[s.student_code]=s);
+  const photoMap=await signedPhotoMap(reqs.filter(r=>r.photo_path).map(r=>({photo_path:r.photo_path})));
+  reqs.forEach(r=>{
+    const s=byCode[r.apogee];
+    const inst = r.email && /@[\w.-]*um5\.ac\.ma$/i.test(r.email);
+    const mismatch = s && s.email && r.email && s.email.toLowerCase()!==r.email.toLowerCase();
+    const flags=[];
+    if(!s) flags.push(`<span class="pill absent">${t("apogee not in roster","apogée hors liste")}</span>`);
+    if(s && s.user_id && s.user_id!==r.user_id) flags.push(`<span class="pill absent">${t("already linked","déjà lié")}</span>`);
+    if(mismatch) flags.push(`<span class="pill late">${t("email ≠ roster","e-mail ≠ liste")}</span>`);
+    if(!inst) flags.push(`<span class="pill late">${t("personal email","e-mail personnel")}</span>`);
+    const url=r.photo_path?photoMap[r.photo_path]:null;
+    const row=el(`<div class="card" style="margin:8px 0;padding:10px">
+      <div class="row" style="align-items:center;gap:12px">
+        ${url?`<img src="${esc(url)}" style="height:64px;width:64px;border-radius:8px;object-fit:cover">`:`<span class="savatar" style="background:${avColor(r.full_name)}">${esc(avInitials(r.full_name))}</span>`}
+        <div style="flex:1;min-width:0">
+          <strong>${esc(r.full_name)}</strong> · <span class="muted">${t("Apogée","Apogée")} ${esc(r.apogee)}</span><br>
+          <span class="muted small">${esc(r.email||"")}</span>${s?` · <span class="muted small">${t("roster","liste")}: ${esc(s.full_name)}</span>`:""}<br>
+          ${flags.join(" ")||`<span class="pill present">${t("looks good","ok")}</span>`}
+          <div class="muted small" style="margin-top:4px">${r.consent_attendance?t("✓ attendance","✓ présences"):t("✗ attendance","✗ présences")} · ${r.consent_alumni?t("✓ alumni","✓ anciens"):t("✗ alumni","✗ anciens")}</div>
+        </div>
+        <div class="row" style="gap:6px">
+          <button class="sm" data-act="ok">${t("Approve","Valider")}</button>
+          <button class="sm danger" data-act="no">${t("Reject","Refuser")}</button>
+        </div>
+      </div><div class="msg"></div></div>`);
+    const msg=row.querySelector(".msg");
+    row.querySelector('[data-act="ok"]').onclick=()=>approveReq(r, false, msg, v);
+    row.querySelector('[data-act="no"]').onclick=async()=>{ const note=prompt(t("Reason (optional):","Motif (facultatif) :"))||null;
+      const { error }=await sb.rpc("reject_signup",{ p_request:r.id, p_note:note });
+      if(error){ msg.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; } viewSignups(v); };
+    list.appendChild(row);
+  });
 }
 
 /* ====================== CALENDAR ====================== */
@@ -1413,13 +1807,14 @@ const KIND_LABEL = {
   makeup_start:   ["Make-up period start","Début période de rattrapage"],
   makeup_end:     ["Make-up period end","Fin période de rattrapage"],
   grades_due:     ["Grades due","Remise des notes"],
+  holiday:        ["Holiday / no class","Jour férié / pas de cours"],
   other:          ["Other","Autre"],
   /* legacy single-day exam kinds (kept so old rows still display) */
   midterm:        ["Midterm exam","Examen partiel"],
   final:          ["Final exam","Examen final"],
   makeup:         ["Make-up exam","Examen de rattrapage"],
 };
-const KIND_PICK = ["semester_start","semester_end","midterm_start","midterm_end","final_start","final_end","makeup_start","makeup_end","grades_due","other"];
+const KIND_PICK = ["semester_start","semester_end","midterm_start","midterm_end","final_start","final_end","makeup_start","makeup_end","grades_due","holiday","other"];
 function kindName(k){ const p=KIND_LABEL[k]; return p ? t(p[0],p[1]) : t("Other","Autre"); }
 function kindOptions(sel){ return KIND_PICK.map(k=>`<option value="${k}" ${k===sel?"selected":""}>${kindName(k)}</option>`).join(""); }
 /* The standard set seeded by "Set up standard dates" */
