@@ -474,28 +474,29 @@ async function viewStudentMessages(v){
   if(!anns||!anns.length) al.appendChild(el(`<div class="empty">${t("No announcements.","Aucune annonce.")}</div>`));
   (anns||[]).forEach(a=>al.appendChild(el(`<div style="border-top:1px solid var(--line);padding:9px 0"><div>${esc(a.body).replace(/\n/g,"<br>")}</div><div class="muted small" style="margin-top:4px">${fmt(a.created_at)}</div></div>`)));
 
-  // class rooms (shared with your professor and classmates of your year)
+  // class rooms — one per (professor, module-year) you're enrolled in (repeaters follow the module's year)
   const { data:myEnr } = await sb.from("enrollments").select("module_id").eq("student_id",me.id).eq("academic_year",AY);
   const myMids=[...new Set((myEnr||[]).map(e=>e.module_id))];
   let rooms=[];
   if(myMids.length){
-    const { data:myMods } = await sb.from("modules").select("teacher_id,teacher_name").in("id",myMids);
-    const seen={}; (myMods||[]).forEach(m=>{ if(m.teacher_id && !seen[m.teacher_id]){ seen[m.teacher_id]=true; rooms.push({teacher_id:m.teacher_id, name:m.teacher_name||t("Professor","Professeur")}); } });
+    const { data:myMods } = await sb.from("modules").select("teacher_id,teacher_name,semester").in("id",myMids);
+    const seen={}; (myMods||[]).forEach(m=>{ if(!m.teacher_id)return; const yr=SEM_YEAR[m.semester]; if(!yr)return; const key=m.teacher_id+"|"+yr;
+      if(!seen[key]){ seen[key]=true; rooms.push({key, name:(m.teacher_name||t("Professor","Professeur"))+" · "+yr}); } });
   }
   const sRoomCard=el(`<div class="card"><h2>${t("Class room","Salle de classe")}</h2>
-    ${rooms.length?`<div class="row"><select id="crPick" style="flex:1;min-width:180px">${rooms.map(r=>`<option value="${r.teacher_id}">${esc(titleCase(r.name))} · ${esc(me.year_group||"")}</option>`).join("")}</select></div>
+    ${rooms.length?`<div class="row"><select id="crPick" style="flex:1;min-width:180px">${rooms.map(r=>`<option value="${esc(r.key)}">${esc(titleCase(r.name))}</option>`).join("")}</select></div>
       <div id="crThread" style="max-height:320px;overflow:auto;margin:10px 0;padding:4px"></div>
       <div class="row"><textarea id="crBody" placeholder="${t("Message your class…","Écrire à votre classe…")}" style="${taStyle}"></textarea><button class="sm" id="crSend">${t("Send","Envoyer")}</button></div>
       <div id="crErr"></div>`:`<div class="empty">${t("No class rooms yet.","Aucune salle de classe pour l’instant.")}</div>`}</div>`);
   v.appendChild(sRoomCard);
   if(rooms.length){
     const pickR=$("#crPick");
-    async function loadRoom(){ const box=$("#crThread"); box.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
-      const { data:rm }=await sb.from("class_messages").select("*").eq("teacher_id",pickR.value).eq("year_group",me.year_group).order("created_at");
+    async function loadRoom(){ const [tid,yr]=pickR.value.split("|"); const box=$("#crThread"); box.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
+      const { data:rm }=await sb.from("class_messages").select("*").eq("teacher_id",tid).eq("year_group",yr).order("created_at");
       box.innerHTML=classBubbles(rm||[], ME.id); box.scrollTop=box.scrollHeight; }
     pickR.onchange=loadRoom;
-    $("#crSend").onclick=async()=>{ const body=$("#crBody").value.trim(); if(!body)return;
-      const { error }=await sb.from("class_messages").insert({ teacher_id:pickR.value, year_group:me.year_group, sender_id:ME.id, body });
+    $("#crSend").onclick=async()=>{ const [tid,yr]=pickR.value.split("|"); const body=$("#crBody").value.trim(); if(!body)return;
+      const { error }=await sb.from("class_messages").insert({ teacher_id:tid, year_group:yr, sender_id:ME.id, body });
       if(error){ $("#crErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
       $("#crBody").value=""; $("#crErr").innerHTML=""; loadRoom(); };
     loadRoom();
@@ -2104,18 +2105,20 @@ async function viewStaffChat(v){
   const allThreads={}; (rows||[]).forEach(r=>{ const k=r.student_id+"|"+r.staff_id; (allThreads[k] ||= {student_id:r.student_id,staff_id:r.staff_id,msgs:[]}).msgs.push(r); });
   const threads = asCoord ? allThreads : Object.fromEntries(Object.entries(allThreads).filter(([,x])=>x.staff_id===sid));
   const threadList=Object.values(threads).sort((a,b)=> b.msgs[b.msgs.length-1].created_at.localeCompare(a.msgs[a.msgs.length-1].created_at));
-  // students the EFFECTIVE staff member may message
-  let canList=[];
-  if(asCoord){ canList=(students||[]).map(s=>({student_id:s.id,name:s.full_name,year_group:s.year_group})); }
-  else {
-    const { data:mods }=await sb.from("modules").select("id").eq("teacher_id",sid);
+  // students the EFFECTIVE staff member may message, and the years THEY TEACH
+  let canList=[]; let years=[];
+  if(asCoord){
+    canList=(students||[]).map(s=>({student_id:s.id,name:s.full_name,year_group:s.year_group}));
+    years=[...new Set((students||[]).map(s=>s.year_group).filter(Boolean))].sort();
+  } else {
+    const { data:mods }=await sb.from("modules").select("id,semester").eq("teacher_id",sid);
     const mids=(mods||[]).map(m=>m.id);
+    years=[...new Set((mods||[]).map(m=>SEM_YEAR[m.semester]).filter(Boolean))].sort();   // years derived from the modules taught
     if(mids.length){ const { data:enr }=await sb.from("enrollments").select("student_id").in("module_id",mids);
       const sids=[...new Set((enr||[]).map(e=>e.student_id))];
       canList=sids.map(x=>byId[x]).filter(Boolean).map(s=>({student_id:s.id,name:s.full_name,year_group:s.year_group})); }
   }
   canList.sort((a,b)=>String(a.name).localeCompare(String(b.name)));
-  const years=[...new Set(canList.map(s=>s.year_group).filter(Boolean))].sort();
   v.innerHTML="";
   if(viewingAs) v.appendChild(el(`<div class="card" style="padding:8px 12px"><span class="muted small">${t("Viewing as","Vue en tant que")} ${esc(VIEW_AS.full_name||VIEW_AS.email||"")} — ${t("read-only.","lecture seule.")}</span></div>`));
 
