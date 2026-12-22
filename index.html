@@ -353,8 +353,11 @@ function renderPending(req){
   $("#pendRefresh").onclick=()=>boot();
   $("#pendOut").onclick=(e)=>{ e.preventDefault(); logout(); };
 }
+let STU = null;            // the signed-in student's own students row
+let STU_TAB = "attendance";
+async function loadSTU(){ const { data:me } = await sb.from("students").select("*").eq("user_id",ME.id).maybeSingle(); STU=me; return me; }
 async function renderStudentApp(){
-  const { data:me } = await sb.from("students").select("*").eq("user_id",ME.id).maybeSingle();
+  await loadSTU();
   document.body.innerHTML = `<div id="app"></div>`;
   $("#app").appendChild(el(`<div>
     <header>
@@ -371,20 +374,140 @@ async function renderStudentApp(){
       </div>
     </header>
     <div class="wrap">
-      <div class="card">
-        <h2>${t("Welcome","Bienvenue")}, ${esc(titleCase(me?me.full_name:ME.full_name))}</h2>
-        <p class="muted small">${t("Your account is active. Your profile, attendance records and messages will appear here as they're added.","Votre compte est actif. Votre profil, vos présences et vos messages apparaîtront ici au fur et à mesure.")}</p>
-        ${me?`<table style="margin-top:10px"><tbody>
-          <tr><td class="muted small">${t("Apogee","Apogée")}</td><td>${esc(me.student_code||"—")}</td></tr>
-          <tr><td class="muted small">${t("Email","E-mail")}</td><td>${esc(me.email||ME.email)}</td></tr>
-          <tr><td class="muted small">${t("Year","Année")}</td><td>${esc(me.year_group||"—")}</td></tr>
-        </tbody></table>`:`<div class="err" style="margin-top:10px">${t("Your account isn't linked to a roster record yet. Please contact the coordinator.","Votre compte n’est pas encore lié à un dossier étudiant. Contactez le coordinateur.")}</div>`}
-      </div>
+      <div class="tabs" id="stabs"></div>
+      <div id="sview"></div>
       <div class="appfoot">© TAAL 2027 · Theoretical &amp; Applied Linguistics · English Dept, FLSH, Université Mohammed V de Rabat</div>
     </div></div>`));
   wireLangToggle();
   $("#out").onclick=logout;
   $("#chpw").onclick=changePassword;
+  const tabs=[["attendance",t("My attendance","Mes présences")],["profile",t("My profile","Mon profil")]];
+  const tbar=$("#stabs");
+  tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>goStudent(k,b); tbar.appendChild(b); });
+  goStudent(STU_TAB, [...tbar.children].find(b=>b.dataset.k===STU_TAB) || tbar.firstChild);
+}
+function goStudent(key, btn){
+  STU_TAB=key;
+  document.querySelectorAll("#stabs button").forEach(b=>b.classList.remove("active"));
+  (btn||document.querySelector(`#stabs [data-k="${key}"]`)).classList.add("active");
+  const v=$("#sview"); v.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
+  ({ attendance:viewStudentAttendance, profile:viewStudentProfile }[key])(v);
+}
+async function viewStudentAttendance(v){
+  const me=STU;
+  v.innerHTML="";
+  if(!me){ v.appendChild(el(`<div class="card err">${t("Your account isn't linked to a roster record yet. Please contact the coordinator.","Votre compte n’est pas encore lié à un dossier étudiant. Contactez le coordinateur.")}</div>`)); return; }
+  const PCT = (p,l,a)=>{ const tot=p+l+a; return tot? Math.round((p+l)/tot*100):null; };
+  const [{data:enr},{data:mods},{data:sess},{data:att}] = await Promise.all([
+    sb.from("enrollments").select("module_id").eq("student_id",me.id).eq("academic_year",AY),
+    sb.from("modules").select("id,name,code,semester"),
+    sb.from("sessions").select("id,module_id,session_date,topic").eq("academic_year",AY).order("session_date"),
+    sb.from("attendance").select("session_id,status,justified").eq("student_id",me.id)   // RLS already limits to own rows
+  ]);
+  const modById={}; (mods||[]).forEach(m=>modById[m.id]=m);
+  const myMark={}; (att||[]).forEach(a=>myMark[a.session_id]=a);
+  const sessByMod={}; (sess||[]).forEach(s=>{ (sessByMod[s.module_id] ||= []).push(s); });
+  const enrolledIds=[...new Set((enr||[]).map(e=>e.module_id))];
+  v.appendChild(el(`<div class="card"><h2>${t("My attendance","Mes présences")} — ${esc(AY)}</h2>
+    <p class="muted small" style="margin:0">${t("Attendance % = (present + late) ÷ sessions recorded for you. P present · L late · A absent (grey = justified).","% de présence = (présent + retard) ÷ séances enregistrées pour vous. P présent · L retard · A absent (gris = justifié).")}</p></div>`));
+  if(!enrolledIds.length){ v.appendChild(el(`<div class="card"><div class="empty">${t("You're not enrolled in any module for this year yet.","Vous n’êtes inscrit·e à aucun module pour cette année pour l’instant.")}</div></div>`)); return; }
+
+  enrolledIds.map(id=>modById[id]).filter(Boolean)
+    .sort((a,b)=> (a.semester||"").localeCompare(b.semester||"") || (a.code||"").localeCompare(b.code||""))
+    .forEach(m=>{
+      const msess=(sessByMod[m.id]||[]);
+      let p=0,l=0,a=0,j=0;
+      msess.forEach(s=>{ const mk=myMark[s.id]; if(!mk)return;
+        if(mk.status==="present")p++; else if(mk.status==="late")l++; else if(mk.status==="absent"){ a++; if(!mk.justified)j++; } });
+      const marked=p+l+a, pct=PCT(p,l,a);
+      const card=el(`<div class="card">
+        <div class="row" style="justify-content:space-between;align-items:baseline">
+          <h3 style="margin:0">${esc(m.name)}${m.code?` <span class="muted small">(${esc(m.code)})</span>`:""} <span class="muted small">· ${esc(m.semester||"")}</span></h3>
+          <strong class="count">${pct===null?"—":pct+"%"}</strong>
+        </div>
+        <p class="muted small" style="margin:4px 0 8px">${marked} ${t("recorded","enregistrées")} / ${msess.length} ${t("sessions","séances")} · ${t("Present","Présent")} ${p} · ${t("Late","Retard")} ${l} · ${t("Absent","Absent")} ${a}${j?` (${j} ${t("unjustified","injustifiées")})`:""}</p>
+        <div class="muted small" id="d_${m.id}" style="display:none"></div>
+        <a href="#" class="small" style="color:var(--brand)" data-tgl="${m.id}">${t("Show sessions","Voir les séances")}</a>
+      </div>`);
+      const det=card.querySelector(`#d_${m.id}`);
+      det.innerHTML = msess.length ? msess.map(s=>{
+        const mk=myMark[s.id]; let cls="excused",lab=t("not recorded","non enregistré");
+        if(mk){ if(mk.status==="present"){cls="present";lab=t("Present","Présent");}
+          else if(mk.status==="late"){cls="late";lab=t("Late","Retard");}
+          else if(mk.status==="absent"){cls=mk.justified?"excused":"absent";lab=mk.justified?t("Absent (justified)","Absent (justifié)"):t("Absent","Absent");} }
+        return `<div class="row" style="justify-content:space-between;padding:3px 0;border-bottom:1px solid var(--line,#eee)"><span>${esc(s.session_date)}${s.topic?` · ${esc(topicLabel(s.topic))}`:""}</span><span class="pill ${cls}">${lab}</span></div>`;
+      }).join("") : `<div class="empty">${t("No sessions yet.","Aucune séance pour l’instant.")}</div>`;
+      card.querySelector(`[data-tgl="${m.id}"]`).onclick=(e)=>{ e.preventDefault();
+        const open=det.style.display!=="none"; det.style.display=open?"none":"block";
+        e.target.textContent=open?t("Show sessions","Voir les séances"):t("Hide sessions","Masquer les séances"); };
+      v.appendChild(card);
+    });
+}
+async function viewStudentProfile(v){
+  const me=STU;
+  v.innerHTML="";
+  if(!me){ v.appendChild(el(`<div class="card err">${t("Your account isn't linked to a roster record yet. Please contact the coordinator.","Votre compte n’est pas encore lié à un dossier étudiant. Contactez le coordinateur.")}</div>`)); return; }
+  let photoUrl=null;
+  if(me.photo_path){ try{ const { data }=await sb.storage.from(PHOTO_BUCKET).createSignedUrl(me.photo_path, 3600); photoUrl=data&&data.signedUrl; }catch(e){} }
+  v.appendChild(el(`<div class="card">
+    <h2>${t("My profile","Mon profil")}</h2>
+    <div class="row" style="align-items:center;gap:14px;margin-bottom:10px">
+      <span id="pfAvatar">${photoUrl?`<img src="${esc(photoUrl)}" style="height:84px;width:84px;border-radius:10px;object-fit:cover">`:`<span class="savatar" style="height:84px;width:84px;font-size:28px;background:${avColor(me.full_name)}">${esc(avInitials(me.full_name))}</span>`}</span>
+      <div>
+        <strong>${esc(titleCase(me.full_name))}</strong><br>
+        <span class="muted small">${t("Apogee","Apogée")}: ${esc(me.student_code||"—")} · ${t("Year","Année")}: ${esc(me.year_group||"—")}</span>
+      </div>
+    </div>
+    <div class="row">
+      <input id="pfPhoto" type="file" accept="image/*" class="sm">
+      <button class="sm" id="pfPhotoBtn">${t("Update photo","Changer la photo")}</button>
+      ${me.photo_path?`<button class="sm danger" id="pfPhotoDel">${t("Remove photo","Supprimer la photo")}</button>`:""}
+    </div>
+    <div id="pfPhotoMsg" class="small" style="margin-top:6px"></div>
+
+    <h3 style="margin:16px 0 6px">${t("Contact","Coordonnées")}</h3>
+    <label>${t("Email","E-mail")}</label><input id="pfEmail" type="email" value="${esc(me.email||"")}">
+    <label>${t("Phone","Téléphone")}</label><input id="pfPhone" value="${esc(me.phone||"")}">
+
+    <h3 style="margin:16px 0 6px">${t("Photo consent","Consentement photo")}</h3>
+    <label style="display:block;margin:8px 0;font-size:13px"><input type="checkbox" id="pfC1" ${me.consent_attendance?"checked":""} style="width:auto;margin-right:6px">${t("Use my photo in the app's attendance records.","Utiliser ma photo dans les listes de présence de l’application.")}</label>
+    <label style="display:block;margin:8px 0;font-size:13px"><input type="checkbox" id="pfC2" ${me.consent_alumni?"checked":""} style="width:auto;margin-right:6px">${t("Use my photo in the alumni directory.","Utiliser ma photo dans l’annuaire des anciens.")}</label>
+    <p class="muted small">${t("You can change or withdraw either consent at any time. Withdrawing alumni consent hides your photo from the directory; your photo stays only where you still allow it.","Vous pouvez modifier ou retirer chaque consentement à tout moment. Retirer le consentement « anciens » masque votre photo de l’annuaire ; elle n’est conservée que là où vous l’autorisez encore.")}</p>
+
+    <div class="row" style="margin-top:14px"><button class="sm" id="pfSave">${t("Save changes","Enregistrer")}</button></div>
+    <div id="pfMsg" style="margin-top:8px"></div>
+  </div>`));
+
+  $("#pfPhotoBtn").onclick=async()=>{
+    const f=$("#pfPhoto").files[0], m=$("#pfPhotoMsg");
+    if(!f){ m.innerHTML=`<span class="muted">${t("Choose an image first.","Choisissez une image d’abord.")}</span>`; return; }
+    m.innerHTML=`<span class="muted">${t("Uploading…","Envoi…")}</span>`;
+    try{
+      const blob=await resizePhoto(f); const path=`signup/${ME.id}/photo.jpg`;
+      const up=await sb.storage.from(PHOTO_BUCKET).upload(path, blob, {upsert:true, contentType:"image/jpeg"}); if(up.error) throw up.error;
+      const { error }=await sb.from("students").update({ photo_path:path }).eq("user_id",ME.id); if(error) throw error;
+      await loadSTU(); viewStudentProfile(v);
+    }catch(e){ m.innerHTML=`<span class="err">${esc(e.message||e)}</span>`; }
+  };
+  const delBtn=$("#pfPhotoDel");
+  if(delBtn) delBtn.onclick=async()=>{
+    if(!confirm(t("Remove your photo everywhere? This deletes the image file.","Supprimer votre photo partout ? Cela efface le fichier image."))) return;
+    const m=$("#pfPhotoMsg"); m.innerHTML=`<span class="muted">${t("Removing…","Suppression…")}</span>`;
+    try{
+      if(me.photo_path){ await sb.storage.from(PHOTO_BUCKET).remove([me.photo_path]); }
+      const { error }=await sb.from("students").update({ photo_path:null }).eq("user_id",ME.id); if(error) throw error;
+      await loadSTU(); viewStudentProfile(v);
+    }catch(e){ m.innerHTML=`<span class="err">${esc(e.message||e)}</span>`; }
+  };
+  $("#pfSave").onclick=async()=>{
+    const m=$("#pfMsg"); m.innerHTML=`<span class="muted small">${t("Saving…","Enregistrement…")}</span>`;
+    const payload={ email:$("#pfEmail").value.trim()||null, phone:$("#pfPhone").value.trim()||null,
+      consent_attendance:$("#pfC1").checked, consent_alumni:$("#pfC2").checked };
+    const { error }=await sb.from("students").update(payload).eq("user_id",ME.id);
+    if(error){ m.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    await loadSTU();
+    m.innerHTML=`<div class="ok">${t("Saved.","Enregistré.")}</div>`;
+  };
 }
 
 /* ====================== OFFLINE MARKING ===================== */
