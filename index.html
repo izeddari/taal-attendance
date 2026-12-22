@@ -2089,36 +2089,51 @@ async function viewSignups(v){
 
 /* ====================== STUDENT CHAT (staff side) ====================== */
 async function viewStaffChat(v){
+  const sid = effId();            // effective staff id: the viewed professor, or me
+  const asCoord = effCoord();     // true only for a real coordinator (not viewing-as)
+  const viewingAs = !!VIEW_AS;    // coordinator impersonating a professor -> read-only
   const isCo = ME.role==="coordinator";
-  const [{data:rows},{data:students},{data:canStu}] = await Promise.all([
+  const [{data:rows},{data:students}] = await Promise.all([
     sb.from("student_messages").select("*").order("created_at"),
-    sb.from("students").select("id,full_name,year_group"),
-    sb.rpc("messageable_students")
+    sb.from("students").select("id,full_name,year_group")
   ]);
+  const byId=Object.fromEntries((students||[]).map(s=>[s.id,s]));
   const stuName=Object.fromEntries((students||[]).map(s=>[s.id,s.full_name]));
-  let staffName={ [ME.id]: ME.full_name||ME.email };
+  let staffName={ [ME.id]: ME.full_name||ME.email }; if(VIEW_AS) staffName[VIEW_AS.id]=VIEW_AS.full_name||VIEW_AS.email;
   if(isCo){ const { data:profs }=await sb.from("profiles").select("id,full_name,email"); (profs||[]).forEach(p=>staffName[p.id]=p.full_name||p.email); }
-  const threads={}; (rows||[]).forEach(r=>{ const k=r.student_id+"|"+r.staff_id; (threads[k] ||= {student_id:r.student_id,staff_id:r.staff_id,msgs:[]}).msgs.push(r); });
+  const allThreads={}; (rows||[]).forEach(r=>{ const k=r.student_id+"|"+r.staff_id; (allThreads[k] ||= {student_id:r.student_id,staff_id:r.staff_id,msgs:[]}).msgs.push(r); });
+  const threads = asCoord ? allThreads : Object.fromEntries(Object.entries(allThreads).filter(([,x])=>x.staff_id===sid));
   const threadList=Object.values(threads).sort((a,b)=> b.msgs[b.msgs.length-1].created_at.localeCompare(a.msgs[a.msgs.length-1].created_at));
-  const canList=(canStu||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  // students the EFFECTIVE staff member may message
+  let canList=[];
+  if(asCoord){ canList=(students||[]).map(s=>({student_id:s.id,name:s.full_name,year_group:s.year_group})); }
+  else {
+    const { data:mods }=await sb.from("modules").select("id").eq("teacher_id",sid);
+    const mids=(mods||[]).map(m=>m.id);
+    if(mids.length){ const { data:enr }=await sb.from("enrollments").select("student_id").in("module_id",mids);
+      const sids=[...new Set((enr||[]).map(e=>e.student_id))];
+      canList=sids.map(x=>byId[x]).filter(Boolean).map(s=>({student_id:s.id,name:s.full_name,year_group:s.year_group})); }
+  }
+  canList.sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const years=[...new Set(canList.map(s=>s.year_group).filter(Boolean))].sort();
   v.innerHTML="";
+  if(viewingAs) v.appendChild(el(`<div class="card" style="padding:8px 12px"><span class="muted small">${t("Viewing as","Vue en tant que")} ${esc(VIEW_AS.full_name||VIEW_AS.email||"")} — ${t("read-only.","lecture seule.")}</span></div>`));
 
   /* ---- CLASS ROOM (shared group per year) ---- */
   const roomCard=el(`<div class="card"><h2>${t("Class room","Salle de classe")}</h2>
     ${years.length?`<div class="row"><select id="crYear" style="min-width:150px">${years.map(y=>`<option value="${esc(y)}">${esc(y)}</option>`).join("")}</select><span class="muted small">${t("Everyone you teach in this year sees this room and all replies.","Tous les étudiants de cette année que vous avez voient cette salle et toutes les réponses.")}</span></div>
       <div id="crThread" style="max-height:320px;overflow:auto;margin:10px 0;padding:4px"></div>
-      <div class="row"><textarea id="crBody" placeholder="${t("Message the whole class…","Écrire à toute la classe…")}" style="${taStyle}"></textarea><button class="sm" id="crSend">${t("Send","Envoyer")}</button></div>
+      <div class="row"><textarea id="crBody" placeholder="${t("Message the whole class…","Écrire à toute la classe…")}" style="${taStyle}" ${viewingAs?"disabled":""}></textarea><button class="sm" id="crSend" ${viewingAs?"disabled":""}>${t("Send","Envoyer")}</button></div>
       <div id="crErr"></div>`:`<div class="empty">${t("No classes to message yet.","Aucune classe à contacter pour l’instant.")}</div>`}</div>`);
   v.appendChild(roomCard);
   if(years.length){
     const yr=$("#crYear");
     async function loadRoom(){ const box=$("#crThread"); box.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
-      const { data:rm }=await sb.from("class_messages").select("*").eq("teacher_id",ME.id).eq("year_group",yr.value).order("created_at");
+      const { data:rm }=await sb.from("class_messages").select("*").eq("teacher_id",sid).eq("year_group",yr.value).order("created_at");
       box.innerHTML=classBubbles(rm||[], ME.id); box.scrollTop=box.scrollHeight; }
     yr.onchange=loadRoom;
-    $("#crSend").onclick=async()=>{ const body=$("#crBody").value.trim(); if(!body)return;
-      const { error }=await sb.from("class_messages").insert({ teacher_id:ME.id, year_group:yr.value, sender_id:ME.id, body });
+    $("#crSend").onclick=async()=>{ if(viewingAs)return; const body=$("#crBody").value.trim(); if(!body)return;
+      const { error }=await sb.from("class_messages").insert({ teacher_id:sid, year_group:yr.value, sender_id:ME.id, body });
       if(error){ $("#crErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
       $("#crBody").value=""; $("#crErr").innerHTML=""; loadRoom(); };
     loadRoom();
@@ -2126,7 +2141,7 @@ async function viewStaffChat(v){
 
   /* ---- DIRECT (private 1:1) ---- */
   v.appendChild(el(`<div class="card"><h3 style="margin-top:0">${t("Direct message a student","Message privé à un étudiant")}</h3>
-    <div class="row"><select id="dmPick" style="flex:1;min-width:180px">${canList.map(s=>`<option value="${s.student_id}">${esc(titleCase(s.name))} · ${esc(s.year_group||"")}</option>`).join("")}</select><button class="sm" id="dmGo">${t("Open","Ouvrir")}</button></div>
+    <div class="row"><select id="dmPick" style="flex:1;min-width:180px" ${viewingAs?"disabled":""}>${canList.map(s=>`<option value="${s.student_id}">${esc(titleCase(s.name))} · ${esc(s.year_group||"")}</option>`).join("")}</select><button class="sm" id="dmGo" ${viewingAs?"disabled":""}>${t("Open","Ouvrir")}</button></div>
     <p class="muted small" style="margin:8px 0 0">${isCo?t("Private, one-to-one. You see all conversations; you can reply in your own.","Privé, en tête-à-tête. Vous voyez toutes les conversations ; vous répondez dans les vôtres."):t("Private, one-to-one with a student enrolled in your modules.","Privé, en tête-à-tête avec un étudiant inscrit à vos modules.")}</p></div>`));
   const listCard=el(`<div class="card"><h3 style="margin-top:0">${t("Conversations","Conversations")} (${threadList.length})</h3><div id="chList"></div></div>`);
   const panel=el(`<div class="card"><div id="chHdr" class="muted small">${t("Pick a conversation.","Choisissez une conversation.")}</div>
@@ -2139,7 +2154,7 @@ async function viewStaffChat(v){
   let CUR=null;
   function openThread(student_id, staff_id){
     CUR={student_id, staff_id};
-    const mine = staff_id===ME.id;
+    const mine = staff_id===ME.id && !viewingAs;
     const th=threads[student_id+"|"+staff_id];
     $("#chHdr").innerHTML=`<strong>${esc(titleCase(stuName[student_id]||"?"))}</strong> ↔ ${esc(staffName[staff_id]||"?")}${mine?"":` <span class="pill late">${t("read-only","lecture seule")}</span>`}`;
     $("#chThread").innerHTML=chatBubbles(th?th.msgs:[], "staff");
@@ -2151,10 +2166,10 @@ async function viewStaffChat(v){
       <div style="min-width:0"><strong>${esc(titleCase(stuName[th.student_id]||"?"))}</strong> <span class="muted small">↔ ${esc(staffName[th.staff_id]||"?")}</span><br><span class="muted small">${esc((last.body||"").slice(0,60))}</span></div>
       <span class="muted small">${fmt(last.created_at)}</span></div>`);
     b.onclick=()=>openThread(th.student_id, th.staff_id); cl.appendChild(b); });
-  $("#dmGo").onclick=()=>{ const sid=$("#dmPick").value; if(!sid)return;
-    const key=sid+"|"+ME.id; if(!threads[key]) threads[key]={student_id:sid, staff_id:ME.id, msgs:[]};
-    openThread(sid, ME.id); };
-  $("#chSend").onclick=async()=>{ if(!CUR||CUR.staff_id!==ME.id)return; const body=$("#chBody").value.trim(); if(!body)return;
+  $("#dmGo").onclick=()=>{ if(viewingAs)return; const did=$("#dmPick").value; if(!did)return;
+    const key=did+"|"+ME.id; if(!threads[key]) threads[key]={student_id:did, staff_id:ME.id, msgs:[]};
+    openThread(did, ME.id); };
+  $("#chSend").onclick=async()=>{ if(viewingAs||!CUR||CUR.staff_id!==ME.id)return; const body=$("#chBody").value.trim(); if(!body)return;
     const { error }=await sb.from("student_messages").insert({ student_id:CUR.student_id, staff_id:ME.id, sender_role:"staff", sender_id:ME.id, body });
     if(error){ $("#chErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     $("#chBody").value=""; $("#chErr").innerHTML="";
