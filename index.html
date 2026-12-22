@@ -779,6 +779,9 @@ function renderApp(){
   const tbar=$("#tabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>go(k,b); tbar.appendChild(b); });
   renderAYBar();
+  // if the current tab isn't in this (role/view-as) tab set, snap to the first allowed tab
+  const tabKeys=tabs.map(x=>x[0]);
+  if(!tabKeys.includes(CURRENT_TAB)) CURRENT_TAB=tabKeys[0];
   go(CURRENT_TAB, [...tbar.children].find(b=>b.dataset.k===CURRENT_TAB) || tbar.firstChild);
 }
 async function renderAYBar(){
@@ -1816,6 +1819,35 @@ async function viewModules(v){
     if(error){ $("#mErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     viewModules(v);
   };
+
+  /* ---- Repeaters / extra enrollments (per module) ---- */
+  const { data:allStudents } = await sb.from("students").select("id,full_name,student_code,year_group").eq("academic_year",AY).order("full_name");
+  v.appendChild(el(`<div class="card"><h2>${t("Repeaters","Redoublants")}</h2>
+    <p class="muted small" style="margin:0 0 10px">${t("Add a student from another year to a specific module (a repeater retaking it). They join that module's roster, attendance and class room; their own year is unchanged.","Ajouter un étudiant d’une autre année à un module précis (un redoublant qui le refait). Il rejoint la liste, les présences et la salle de classe de ce module ; son année ne change pas.")}</p>
+    <div class="row"><select id="rpMod" style="flex:2;min-width:200px">${(modules||[]).map(m=>`<option value="${m.id}">${esc((m.code?m.code+" · ":"")+m.name)} [${esc(m.semester)}]</option>`).join("")}</select></div>
+    <div id="rpBody" style="margin-top:10px"></div></div>`));
+  const rpMod=$("#rpMod");
+  async function renderRepeaters(){
+    const box=$("#rpBody"); if(!rpMod||!rpMod.value){ box.innerHTML=`<div class="empty">${t("No modules yet.","Aucun module pour l’instant.")}</div>`; return; }
+    const mid=rpMod.value; const m=(modules||[]).find(x=>x.id===mid); const cohort=SEM_YEAR[m.semester];
+    box.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
+    const { data:enr }=await sb.from("enrollments").select("student_id").eq("module_id",mid).eq("academic_year",AY);
+    const enrolledIds=new Set((enr||[]).map(e=>e.student_id));
+    const byId=Object.fromEntries((allStudents||[]).map(s=>[s.id,s]));
+    const current=[...enrolledIds].map(id=>byId[id]).filter(Boolean);
+    const candidates=(allStudents||[]).filter(s=>s.year_group!==cohort && !enrolledIds.has(s.id));
+    box.innerHTML="";
+    box.appendChild(el(`<div class="row"><select id="rpAdd" style="flex:2;min-width:200px">${candidates.length?candidates.map(s=>`<option value="${s.id}">${esc(titleCase(s.full_name))}${s.student_code?" ("+esc(s.student_code)+")":""} · ${esc(s.year_group)}</option>`).join(""):`<option value="">${t("— no other-year students —","— aucun étudiant d’une autre année —")}</option>`}</select><button class="sm" id="rpAddBtn" ${candidates.length?"":"disabled"}>${t("Add to module","Ajouter au module")}</button></div><div id="rpErr"></div>`));
+    $("#rpAddBtn").onclick=async()=>{ const sidv=$("#rpAdd").value; if(!sidv)return;
+      const { error }=await sb.from("enrollments").insert({module_id:mid, student_id:sidv, academic_year:AY});
+      if(error){ $("#rpErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; } renderRepeaters(); };
+    box.appendChild(el(`<div class="small muted" style="margin:12px 0 4px">${t("Currently added","Déjà ajoutés")} (${current.length}) — ${t("module year","année du module")}: ${esc(cohort||"?")}</div>`));
+    if(!current.length) box.appendChild(el(`<div class="empty">${t("No repeaters added.","Aucun redoublant ajouté.")}</div>`));
+    current.forEach(s=>{ const row=el(`<div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding:6px 0"><span>${esc(titleCase(s.full_name))}${s.student_code?` <span class="muted small">${esc(s.student_code)}</span>`:""} <span class="muted small">· ${esc(s.year_group)}</span></span></div>`);
+      const rm=el(`<button class="sm danger">${t("Remove","Retirer")}</button>`); rm.onclick=async()=>{ if(!confirm(t("Remove "+s.full_name+" from this module?",(LANG==="fr"?("Retirer "+s.full_name+" de ce module ?"):null))))return; await sb.from("enrollments").delete().eq("module_id",mid).eq("student_id",s.id).eq("academic_year",AY); renderRepeaters(); };
+      row.appendChild(rm); box.appendChild(row); });
+  }
+  if(rpMod){ rpMod.onchange=renderRepeaters; renderRepeaters(); }
 }
 
 /* ====================== PROFESSORS ==================== */
