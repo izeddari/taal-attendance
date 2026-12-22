@@ -119,6 +119,7 @@ const SEM_YEAR = { S1:"Year 1", S2:"Year 1", S3:"Year 2" };
 /* ====================================================== */
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const VAPID_PUBLIC = "BGtFJwtzZn_ikXHWkYYrKSGrcM_JoJStaTKyrXuUf7tzidcvExTflHERHajB5Y42njPYhrIVHMkoGudhoW3GYZc";
 const $ = s => document.querySelector(s);
 const el = (h)=>{const t=document.createElement("template");t.innerHTML=h.trim();return t.content.firstChild;};
 const esc = s => (s==null?"":String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -271,6 +272,52 @@ async function doLogin(){
 }
 async function logout(){ await sb.auth.signOut(); }
 
+/* ====================== WEB PUSH ====================== */
+function pushSupported(){ return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+function urlB64ToUint8(b64){ const pad="=".repeat((4-b64.length%4)%4); const s=(b64+pad).replace(/-/g,"+").replace(/_/g,"/"); const raw=atob(s); return Uint8Array.from([...raw].map(c=>c.charCodeAt(0))); }
+async function getSWReg(){ try{ return await navigator.serviceWorker.ready; }catch(e){ return null; } }
+async function currentPushSub(){ const r=await getSWReg(); if(!r)return null; try{ return await r.pushManager.getSubscription(); }catch(e){ return null; } }
+async function enablePush(promptIfNeeded){
+  if(!pushSupported()) return {ok:false, reason:"unsupported"};
+  let perm=Notification.permission;
+  if(perm==="default" && promptIfNeeded){ try{ perm=await Notification.requestPermission(); }catch(e){ return {ok:false, reason:"error"}; } }
+  if(perm!=="granted") return {ok:false, reason:perm};
+  const reg=await getSWReg(); if(!reg) return {ok:false, reason:"nosw"};
+  let sub=await reg.pushManager.getSubscription();
+  if(!sub){ try{ sub=await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:urlB64ToUint8(VAPID_PUBLIC) }); }catch(e){ return {ok:false, reason:"subscribe_failed"}; } }
+  const j=sub.toJSON();
+  try{ await sb.from("push_subscriptions").upsert({ user_id:ME.id, endpoint:sub.endpoint, p256dh:j.keys.p256dh, auth:j.keys.auth, user_agent:navigator.userAgent }, { onConflict:"endpoint" }); }catch(e){ return {ok:false, reason:"save_failed"}; }
+  return {ok:true};
+}
+async function disablePush(){ const sub=await currentPushSub(); if(sub){ try{ await sb.from("push_subscriptions").delete().eq("endpoint",sub.endpoint); }catch(e){} try{ await sub.unsubscribe(); }catch(e){} } }
+async function maybeAutoPromptPush(){
+  if(!pushSupported()) return;
+  if(Notification.permission==="granted"){ enablePush(false); return; }
+  if(Notification.permission==="default" && !localStorage.getItem("taal_push_prompted")){
+    localStorage.setItem("taal_push_prompted","1");
+    setTimeout(()=>enablePush(true), 1200);
+  }
+}
+function notifBtnHTML(){ return pushSupported() ? `<button class="sm ghost" id="notif" title="${t("Notifications","Notifications")}">🔔</button>` : ""; }
+async function wireNotif(){
+  const b=document.getElementById("notif"); if(!b) return;
+  async function refresh(){ const sub=await currentPushSub(); const on=!!sub && Notification.permission==="granted";
+    b.textContent = on ? "🔔" : "🔕"; b.title = on ? t("Notifications on — tap to turn off","Notifications activées — toucher pour désactiver") : t("Turn on notifications","Activer les notifications"); }
+  b.onclick=async()=>{
+    const sub=await currentPushSub();
+    if(sub && Notification.permission==="granted"){ await disablePush(); await refresh(); return; }
+    const r=await enablePush(true);
+    if(!r.ok){
+      const msg = r.reason==="denied" ? t("Notifications are blocked in your browser settings for this site.","Les notifications sont bloquées dans les paramètres du navigateur pour ce site.")
+        : r.reason==="unsupported" ? t("This device/browser doesn't support notifications. On iPhone, install the app to the Home Screen first.","Cet appareil/navigateur ne gère pas les notifications. Sur iPhone, installez d’abord l’app sur l’écran d’accueil.")
+        : t("Couldn't enable notifications.","Impossible d’activer les notifications.");
+      alert(msg);
+    }
+    await refresh();
+  };
+  refresh();
+}
+
 /* ================= STUDENT SIGN-UP / REGISTRATION ============= */
 function loginCardShell(inner){
   document.body.innerHTML = `<div id="app"></div>`;
@@ -369,6 +416,7 @@ async function renderStudentApp(){
       <div class="hctrl">
         <span class="who">${esc(ME.full_name||ME.email)} · ${t("Student","Étudiant")}</span>
         ${langToggleHTML()}
+        ${notifBtnHTML()}
         <button class="sm ghost" id="chpw">${t("Change password","Mot de passe")}</button>
         <button class="sm ghost" id="out">${t("Sign out","Déconnexion")}</button>
       </div>
@@ -381,6 +429,7 @@ async function renderStudentApp(){
   wireLangToggle();
   $("#out").onclick=logout;
   $("#chpw").onclick=changePassword;
+  wireNotif();
   const tabs=[["attendance",t("My attendance","Mes présences")],["messages",t("Messages","Messages")],["profile",t("My profile","Mon profil")]];
   const tbar=$("#stabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>goStudent(k,b); tbar.appendChild(b); });
@@ -519,6 +568,12 @@ async function viewStudentProfile(v){
     <label>${t("Email","E-mail")}</label><input id="pfEmail" type="email" value="${esc(me.email||"")}">
     <label>${t("Phone","Téléphone")}</label><input id="pfPhone" value="${esc(me.phone||"")}">
 
+    <h3 style="margin:16px 0 6px">${t("Sign-in email","E-mail de connexion")}</h3>
+    <p class="muted small" style="margin:0 0 6px">${t("The email you log in with (separate from the contact email above). You're currently signed in as","L’e-mail avec lequel vous vous connectez (distinct de l’e-mail de contact ci-dessus). Vous êtes actuellement connecté·e en tant que")} <strong>${esc(ME.email)}</strong>. ${t("Changing it sends a confirmation link to the new address.","Le changer envoie un lien de confirmation à la nouvelle adresse.")}</p>
+    <label>${t("New sign-in email","Nouvel e-mail de connexion")}</label><input id="pfLogin" type="email">
+    <div class="row" style="margin-top:8px"><button class="sm ghost" id="pfLoginBtn">${t("Update sign-in email","Changer l’e-mail de connexion")}</button></div>
+    <div id="pfLoginMsg" class="small" style="margin-top:6px"></div>
+
     <h3 style="margin:16px 0 6px">${t("Photo consent","Consentement photo")}</h3>
     <label style="display:block;margin:8px 0;font-size:13px"><input type="checkbox" id="pfC1" ${me.consent_attendance?"checked":""} style="width:auto;margin-right:6px">${t("Use my photo in the app's attendance records.","Utiliser ma photo dans les listes de présence de l’application.")}</label>
     <label style="display:block;margin:8px 0;font-size:13px"><input type="checkbox" id="pfC2" ${me.consent_alumni?"checked":""} style="width:auto;margin-right:6px">${t("Use my photo in the alumni directory.","Utiliser ma photo dans l’annuaire des anciens.")}</label>
@@ -548,6 +603,15 @@ async function viewStudentProfile(v){
       const { error }=await sb.from("students").update({ photo_path:null }).eq("user_id",ME.id); if(error) throw error;
       await loadSTU(); viewStudentProfile(v);
     }catch(e){ m.innerHTML=`<span class="err">${esc(e.message||e)}</span>`; }
+  };
+  $("#pfLoginBtn").onclick=async()=>{
+    const ne=$("#pfLogin").value.trim(), m=$("#pfLoginMsg");
+    if(!ne){ m.innerHTML=`<span class="muted">${t("Enter the new email.","Saisissez le nouvel e-mail.")}</span>`; return; }
+    if(ne.toLowerCase()===(ME.email||"").toLowerCase()){ m.innerHTML=`<span class="muted">${t("That's already your sign-in email.","C’est déjà votre e-mail de connexion.")}</span>`; return; }
+    m.innerHTML=`<span class="muted">${t("Sending…","Envoi…")}</span>`;
+    const { error }=await sb.auth.updateUser({ email:ne }, { emailRedirectTo: location.origin+location.pathname });
+    if(error){ m.innerHTML=`<span class="err">${esc(error.message)}</span>`; return; }
+    m.innerHTML=`<span class="ok">${t("Confirmation link sent to the new address. Your sign-in email changes once you open it.","Lien de confirmation envoyé à la nouvelle adresse. Votre e-mail de connexion changera une fois le lien ouvert.")}</span>`;
   };
   $("#pfSave").onclick=async()=>{
     const m=$("#pfMsg"); m.innerHTML=`<span class="muted small">${t("Saving…","Enregistrement…")}</span>`;
@@ -652,7 +716,8 @@ function renderApp(){
           <span class="who">${esc(ME.full_name||ME.email)} · ${ME.role==="coordinator"?t("Coordinator","Coordinateur"):t("Teacher","Enseignant")}</span>
           <span id="netPill" class="netpill" style="display:none"></span>
           ${langToggleHTML()}
-          <button class="sm ghost" id="chpw">${t("Change password","Mot de passe")}</button>
+          ${notifBtnHTML()}
+        <button class="sm ghost" id="chpw">${t("Change password","Mot de passe")}</button>
           <button class="sm ghost" id="out">${t("Sign out","Déconnexion")}</button>
         </div>
       </header>
@@ -667,6 +732,8 @@ function renderApp(){
   $("#out").onclick = logout;
   $("#chpw").onclick = changePassword;
   initNet();
+  wireNotif();
+  maybeAutoPromptPush();   // professors/coordinator: treated as default-on
   const tabs = isCo
     ? [["mark",t("Mark attendance","Saisir les présences")],["dash",t("Dashboard","Tableau de bord")],["reports",t("Reports","Rapports")],["timetable",t("Timetable","Emploi du temps")],["calendar",t("Calendar","Calendrier")],["students",t("Students","Étudiants")],["photos",t("Photos","Photos")],["modules",t("Modules","Modules")],["staff",t("Professors","Professeurs")],["signups",t("Sign-ups","Inscriptions")],["chat",t("Student chat","Messagerie étudiants")],["messages",t("Messages","Messages")]]
     : [["mark",t("Mark attendance","Saisir les présences")],["timetable",t("Timetable","Emploi du temps")],["lookup",t("Student lookup","Recherche d’étudiant")],["chat",t("Student chat","Messagerie étudiants")],["messages",t("Messages","Messages")]];
