@@ -451,6 +451,17 @@ function chatBubbles(rows, mineRole){
         <div style="font-size:10.5px;opacity:.7;margin-top:3px">${fmt(r.created_at)}</div>
       </div></div>`; }).join("");
 }
+/* group/class-room bubbles: aligned by sender_id, shows each sender's name */
+function classBubbles(rows, myId){
+  if(!rows.length) return `<div class="empty">${t("No messages yet.","Aucun message.")}</div>`;
+  return rows.map(r=>{ const mine=r.sender_id===myId;
+    return `<div style="display:flex;justify-content:${mine?'flex-end':'flex-start'};margin:4px 0">
+      <div style="max-width:80%;padding:7px 11px;border-radius:12px;background:${mine?'var(--brand,#12306b)':'#eef0f3'};color:${mine?'#fff':'inherit'}">
+        ${mine?"":`<div style="font-size:11px;font-weight:600;opacity:.85;margin-bottom:2px">${esc(r.sender_name||"")}</div>`}
+        <div style="white-space:pre-wrap;word-break:break-word">${esc(r.body)}</div>
+        <div style="font-size:10.5px;opacity:.7;margin-top:3px">${fmt(r.created_at)}</div>
+      </div></div>`; }).join("");
+}
 async function viewStudentMessages(v){
   const me=STU;
   v.innerHTML="";
@@ -462,6 +473,33 @@ async function viewStudentMessages(v){
   const al=$("#sAnn");
   if(!anns||!anns.length) al.appendChild(el(`<div class="empty">${t("No announcements.","Aucune annonce.")}</div>`));
   (anns||[]).forEach(a=>al.appendChild(el(`<div style="border-top:1px solid var(--line);padding:9px 0"><div>${esc(a.body).replace(/\n/g,"<br>")}</div><div class="muted small" style="margin-top:4px">${fmt(a.created_at)}</div></div>`)));
+
+  // class rooms (shared with your professor and classmates of your year)
+  const { data:myEnr } = await sb.from("enrollments").select("module_id").eq("student_id",me.id).eq("academic_year",AY);
+  const myMids=[...new Set((myEnr||[]).map(e=>e.module_id))];
+  let rooms=[];
+  if(myMids.length){
+    const { data:myMods } = await sb.from("modules").select("teacher_id,teacher_name").in("id",myMids);
+    const seen={}; (myMods||[]).forEach(m=>{ if(m.teacher_id && !seen[m.teacher_id]){ seen[m.teacher_id]=true; rooms.push({teacher_id:m.teacher_id, name:m.teacher_name||t("Professor","Professeur")}); } });
+  }
+  const sRoomCard=el(`<div class="card"><h2>${t("Class room","Salle de classe")}</h2>
+    ${rooms.length?`<div class="row"><select id="crPick" style="flex:1;min-width:180px">${rooms.map(r=>`<option value="${r.teacher_id}">${esc(titleCase(r.name))} · ${esc(me.year_group||"")}</option>`).join("")}</select></div>
+      <div id="crThread" style="max-height:320px;overflow:auto;margin:10px 0;padding:4px"></div>
+      <div class="row"><textarea id="crBody" placeholder="${t("Message your class…","Écrire à votre classe…")}" style="${taStyle}"></textarea><button class="sm" id="crSend">${t("Send","Envoyer")}</button></div>
+      <div id="crErr"></div>`:`<div class="empty">${t("No class rooms yet.","Aucune salle de classe pour l’instant.")}</div>`}</div>`);
+  v.appendChild(sRoomCard);
+  if(rooms.length){
+    const pickR=$("#crPick");
+    async function loadRoom(){ const box=$("#crThread"); box.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
+      const { data:rm }=await sb.from("class_messages").select("*").eq("teacher_id",pickR.value).eq("year_group",me.year_group).order("created_at");
+      box.innerHTML=classBubbles(rm||[], ME.id); box.scrollTop=box.scrollHeight; }
+    pickR.onchange=loadRoom;
+    $("#crSend").onclick=async()=>{ const body=$("#crBody").value.trim(); if(!body)return;
+      const { error }=await sb.from("class_messages").insert({ teacher_id:pickR.value, year_group:me.year_group, sender_id:ME.id, body });
+      if(error){ $("#crErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+      $("#crBody").value=""; $("#crErr").innerHTML=""; loadRoom(); };
+    loadRoom();
+  }
 
   // conversations
   const { data:contacts, error } = await sb.rpc("student_contacts");
@@ -2049,10 +2087,34 @@ async function viewStaffChat(v){
   if(isCo){ const { data:profs }=await sb.from("profiles").select("id,full_name,email"); (profs||[]).forEach(p=>staffName[p.id]=p.full_name||p.email); }
   const threads={}; (rows||[]).forEach(r=>{ const k=r.student_id+"|"+r.staff_id; (threads[k] ||= {student_id:r.student_id,staff_id:r.staff_id,msgs:[]}).msgs.push(r); });
   const threadList=Object.values(threads).sort((a,b)=> b.msgs[b.msgs.length-1].created_at.localeCompare(a.msgs[a.msgs.length-1].created_at));
+  const canList=(canStu||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const years=[...new Set(canList.map(s=>s.year_group).filter(Boolean))].sort();
   v.innerHTML="";
-  v.appendChild(el(`<div class="card"><h2>${t("Student chat","Messagerie étudiants")}</h2>
-    <div class="row"><select id="chNew" style="flex:1;min-width:180px"><option value="">${t("Start a conversation with…","Démarrer une conversation avec…")}</option>${(canStu||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name))).map(s=>`<option value="${s.student_id}">${esc(titleCase(s.name))} · ${esc(s.year_group||"")}</option>`).join("")}</select><button class="sm" id="chNewGo">${t("Open","Ouvrir")}</button></div>
-    <p class="muted small" style="margin:8px 0 0">${isCo?t("You can see every conversation. You can reply in your own threads; others' threads are read-only.","Vous voyez toutes les conversations. Vous répondez dans vos fils ; ceux des autres sont en lecture seule."):t("Conversations with students enrolled in your modules.","Conversations avec les étudiants inscrits à vos modules.")}</p></div>`));
+
+  /* ---- CLASS ROOM (shared group per year) ---- */
+  const roomCard=el(`<div class="card"><h2>${t("Class room","Salle de classe")}</h2>
+    ${years.length?`<div class="row"><select id="crYear" style="min-width:150px">${years.map(y=>`<option value="${esc(y)}">${esc(y)}</option>`).join("")}</select><span class="muted small">${t("Everyone you teach in this year sees this room and all replies.","Tous les étudiants de cette année que vous avez voient cette salle et toutes les réponses.")}</span></div>
+      <div id="crThread" style="max-height:320px;overflow:auto;margin:10px 0;padding:4px"></div>
+      <div class="row"><textarea id="crBody" placeholder="${t("Message the whole class…","Écrire à toute la classe…")}" style="${taStyle}"></textarea><button class="sm" id="crSend">${t("Send","Envoyer")}</button></div>
+      <div id="crErr"></div>`:`<div class="empty">${t("No classes to message yet.","Aucune classe à contacter pour l’instant.")}</div>`}</div>`);
+  v.appendChild(roomCard);
+  if(years.length){
+    const yr=$("#crYear");
+    async function loadRoom(){ const box=$("#crThread"); box.innerHTML=`<div class="muted small">${t("Loading…","Chargement…")}</div>`;
+      const { data:rm }=await sb.from("class_messages").select("*").eq("teacher_id",ME.id).eq("year_group",yr.value).order("created_at");
+      box.innerHTML=classBubbles(rm||[], ME.id); box.scrollTop=box.scrollHeight; }
+    yr.onchange=loadRoom;
+    $("#crSend").onclick=async()=>{ const body=$("#crBody").value.trim(); if(!body)return;
+      const { error }=await sb.from("class_messages").insert({ teacher_id:ME.id, year_group:yr.value, sender_id:ME.id, body });
+      if(error){ $("#crErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+      $("#crBody").value=""; $("#crErr").innerHTML=""; loadRoom(); };
+    loadRoom();
+  }
+
+  /* ---- DIRECT (private 1:1) ---- */
+  v.appendChild(el(`<div class="card"><h3 style="margin-top:0">${t("Direct message a student","Message privé à un étudiant")}</h3>
+    <div class="row"><select id="dmPick" style="flex:1;min-width:180px">${canList.map(s=>`<option value="${s.student_id}">${esc(titleCase(s.name))} · ${esc(s.year_group||"")}</option>`).join("")}</select><button class="sm" id="dmGo">${t("Open","Ouvrir")}</button></div>
+    <p class="muted small" style="margin:8px 0 0">${isCo?t("Private, one-to-one. You see all conversations; you can reply in your own.","Privé, en tête-à-tête. Vous voyez toutes les conversations ; vous répondez dans les vôtres."):t("Private, one-to-one with a student enrolled in your modules.","Privé, en tête-à-tête avec un étudiant inscrit à vos modules.")}</p></div>`));
   const listCard=el(`<div class="card"><h3 style="margin-top:0">${t("Conversations","Conversations")} (${threadList.length})</h3><div id="chList"></div></div>`);
   const panel=el(`<div class="card"><div id="chHdr" class="muted small">${t("Pick a conversation.","Choisissez une conversation.")}</div>
     <div id="chThread" style="max-height:340px;overflow:auto;margin:10px 0;padding:4px"></div>
@@ -2076,7 +2138,7 @@ async function viewStaffChat(v){
       <div style="min-width:0"><strong>${esc(titleCase(stuName[th.student_id]||"?"))}</strong> <span class="muted small">↔ ${esc(staffName[th.staff_id]||"?")}</span><br><span class="muted small">${esc((last.body||"").slice(0,60))}</span></div>
       <span class="muted small">${fmt(last.created_at)}</span></div>`);
     b.onclick=()=>openThread(th.student_id, th.staff_id); cl.appendChild(b); });
-  $("#chNewGo").onclick=()=>{ const sid=$("#chNew").value; if(!sid)return;
+  $("#dmGo").onclick=()=>{ const sid=$("#dmPick").value; if(!sid)return;
     const key=sid+"|"+ME.id; if(!threads[key]) threads[key]={student_id:sid, staff_id:ME.id, msgs:[]};
     openThread(sid, ME.id); };
   $("#chSend").onclick=async()=>{ if(!CUR||CUR.staff_id!==ME.id)return; const body=$("#chBody").value.trim(); if(!body)return;
