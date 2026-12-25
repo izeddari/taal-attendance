@@ -430,7 +430,7 @@ async function renderStudentApp(){
   $("#out").onclick=logout;
   $("#chpw").onclick=changePassword;
   wireNotif();
-  const tabs=[["attendance",t("My attendance","Mes présences")],["messages",t("Messages","Messages")],["profile",t("My profile","Mon profil")]];
+  const tabs=[["attendance",t("My attendance","Mes présences")],["calendar",t("Calendar","Calendrier")],["messages",t("Messages","Messages")],["profile",t("My profile","Mon profil")]];
   const tbar=$("#stabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>goStudent(k,b); tbar.appendChild(b); });
   goStudent(STU_TAB, [...tbar.children].find(b=>b.dataset.k===STU_TAB) || tbar.firstChild);
@@ -440,7 +440,7 @@ function goStudent(key, btn){
   document.querySelectorAll("#stabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#stabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#sview"); v.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
-  ({ attendance:viewStudentAttendance, messages:viewStudentMessages, profile:viewStudentProfile }[key])(v);
+  ({ attendance:viewStudentAttendance, calendar:viewStudentCalendar, messages:viewStudentMessages, profile:viewStudentProfile }[key])(v);
 }
 function chatBubbles(rows, mineRole){
   if(!rows.length) return `<div class="empty">${t("No messages yet. Say hello.","Aucun message. Lancez la conversation.")}</div>`;
@@ -580,6 +580,37 @@ async function viewStudentAttendance(v){
         e.target.textContent=open?t("Show sessions","Voir les séances"):t("Hide sessions","Masquer les séances"); };
       v.appendChild(card);
     });
+}
+function fmtKeyDate(iso){
+  if(!iso) return "";
+  const p=iso.split("-").map(Number); if(p.length<3) return iso;
+  const dt=new Date(p[0], p[1]-1, p[2]);
+  return dt.toLocaleDateString(LANG==="fr"?"fr-FR":"en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric"});
+}
+async function viewStudentCalendar(v){
+  const { data:kd } = await sb.from("key_dates").select("*").eq("academic_year",AY);
+  const dated = (kd||[]).filter(d=>d.date).sort((a,b)=>a.date.localeCompare(b.date));
+  v.innerHTML="";
+  v.appendChild(el(`<div class="card">
+    <h2>${t("Academic calendar","Calendrier universitaire")} — ${esc(AY)}</h2>
+    <p class="muted small" style="margin:0 0 10px">${t("Key dates and deadlines for the year, set by the coordinator.","Dates clés et échéances de l’année, définies par le coordinateur.")}</p>
+    <table><thead><tr><th>${t("Date","Date")}</th><th>${t("Event","Événement")}</th><th>${t("Scope","Portée")}</th></tr></thead><tbody id="scalBody"></tbody></table>
+  </div>`));
+  const b=$("#scalBody");
+  if(!dated.length){ b.appendChild(el(`<tr><td colspan="3"><div class="empty">${t("No dates published yet.","Aucune date publiée pour l’instant.")}</div></td></tr>`)); return; }
+  const today=new Date(); const todayISO=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
+  let nextMarked=false;
+  dated.forEach(d=>{
+    const disp = d.label && d.label.trim() ? d.label : kindName(d.kind);
+    const past = d.date < todayISO;
+    const isNext = !past && !nextMarked; if(isNext) nextMarked=true;
+    const scope = (d.semester==="General"||!d.semester) ? t("General","Général") : d.semester;
+    const tr=el(`<tr style="${past?"opacity:.5;":""}">
+      <td class="small"${isNext?' style="font-weight:700;color:var(--brand,#12306b)"':''}>${esc(fmtKeyDate(d.date))}</td>
+      <td>${esc(disp)} <span class="muted small">· ${esc(kindName(d.kind))}</span></td>
+      <td class="muted small">${esc(scope)}</td></tr>`);
+    b.appendChild(tr);
+  });
 }
 async function viewStudentProfile(v){
   const me=STU;
