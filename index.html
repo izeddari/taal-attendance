@@ -2293,6 +2293,14 @@ async function viewCalendar(v){
       <button class="sm ghost" id="kdSeed">${t("Set up standard dates","Créer les dates standard")}</button>
       <span class="muted small">${t("creates the usual entries for you to fill in","crée les entrées habituelles à compléter")}</span>
     </div>
+    <div class="row" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;align-items:center">
+      <button class="sm ghost" id="kdTmpl">${t("Download CSV template","Télécharger le modèle CSV")}</button>
+      <button class="sm ghost" id="kdPick">${t("Import CSV…","Importer un CSV…")}</button>
+      <input id="kdFile" type="file" accept=".csv,text/csv" style="display:none">
+      <label class="muted small" style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="kdReplace"> ${t("Replace this year's dates first","Remplacer d’abord les dates de l’année")}</label>
+    </div>
+    <div class="row" style="margin-bottom:4px"><span class="muted small">${t("Columns: date (YYYY-MM-DD), kind, label, semester. Fill the template in Excel and save as CSV.","Colonnes : date (AAAA-MM-JJ), kind, label, semester. Remplissez le modèle dans Excel et enregistrez en CSV.")}</span></div>
+    <div id="kdImp"></div>
     <div class="row">
       <select id="kdKind" style="flex:1;min-width:140px">${kindOptions("other")}</select>
       <input id="kdLabel" placeholder="${t("Label (optional)","Intitulé (facultatif)")}" style="flex:2;min-width:150px">
@@ -2331,6 +2339,51 @@ async function viewCalendar(v){
     if(error){ $("#kdErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     viewCalendar(v);
   };
+  $("#kdTmpl").onclick=()=>dl("taal-calendar-template.csv",
+    "date,kind,label,semester\n"+
+    "2026-09-15,semester_start,,S1\n"+
+    "2027-01-10,semester_end,,S1\n"+
+    "2026-11-18,holiday,Independence Day,General\n"+
+    ",other,Registration deadline,General\n");
+  $("#kdPick").onclick=()=>$("#kdFile").click();
+  $("#kdFile").onchange=e=>{ if(e.target.files && e.target.files[0]) importKeyDates(e.target.files[0], v); e.target.value=""; };
+}
+async function importKeyDates(file, v){
+  const box=$("#kdImp"); box.innerHTML=`<div class="muted small">${t("Reading","Lecture de")} ${esc(file.name)}…</div>`;
+  let rows; try{ rows=parseCSV(await file.text()); }catch(_){ box.innerHTML=`<div class="err">${t("Could not read the file.","Impossible de lire le fichier.")}</div>`; return; }
+  if(!rows.length){ box.innerHTML=`<div class="err">${t("The file is empty.","Le fichier est vide.")}</div>`; return; }
+  const head=rows[0].map(h=>h.trim().toLowerCase());
+  const ci={date:head.indexOf("date"), kind:head.indexOf("kind"), label:head.indexOf("label"), semester:head.indexOf("semester")};
+  if(ci.kind<0 || ci.date<0){ box.innerHTML=`<div class="err">${t("The file needs at least a 'date' and a 'kind' column — use the template.","Le fichier doit comporter au moins une colonne « date » et une colonne « kind » — utilisez le modèle.")}</div>`; return; }
+  const kindBy={}; Object.entries(KIND_LABEL).forEach(([k,p])=>{ kindBy[k.toLowerCase()]=k; kindBy[p[0].toLowerCase()]=k; kindBy[p[1].toLowerCase()]=k; });
+  const normSem=s=>{ s=(s||"").trim(); if(/^s1$/i.test(s))return"S1"; if(/^s2$/i.test(s))return"S2"; if(/^s3$/i.test(s))return"S3"; return"General"; };
+  const normDate=s=>{ s=(s||"").trim(); if(!s)return null;
+    let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/); if(m)return `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`;
+    m=s.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/); if(m)return `${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`;
+    return "BAD"; };
+  const out=[], skip=[];
+  for(let i=1;i<rows.length;i++){
+    const r=rows[i];
+    const rawKind=(r[ci.kind]||"").trim();
+    const dateRaw=(r[ci.date]||"").trim();
+    const label=(ci.label>=0?(r[ci.label]||""):"").trim()||null;
+    if(!rawKind && !dateRaw && !label) continue;
+    const k=kindBy[rawKind.toLowerCase()];
+    const date=normDate(dateRaw);
+    const semester=normSem(ci.semester>=0?r[ci.semester]:"");
+    if(!k){ skip.push(`${t("line","ligne")} ${i+1}: ${t("unknown type","type inconnu")} "${rawKind}"`); continue; }
+    if(date==="BAD"){ skip.push(`${t("line","ligne")} ${i+1}: ${t("bad date (use YYYY-MM-DD)","date invalide (AAAA-MM-JJ)")} "${dateRaw}"`); continue; }
+    if(k==="other" && !label){ skip.push(`${t("line","ligne")} ${i+1}: ${t("'other' needs a label","« other » exige un intitulé")}`); continue; }
+    out.push({academic_year:AY, semester, kind:k, label, date});
+  }
+  if(!out.length){ box.innerHTML=`<div class="err">${t("No valid rows found.","Aucune ligne valide.")}${skip.length?"<br><span class='muted small'>"+skip.map(esc).join("<br>")+"</span>":""}</div>`; return; }
+  const replace=$("#kdReplace") && $("#kdReplace").checked;
+  if(replace && !confirm(t("Delete ALL dates for "+AY+" and replace them with this file ("+out.length+" rows)?",(LANG==="fr"?("Supprimer TOUTES les dates de "+AY+" et les remplacer par ce fichier ("+out.length+" lignes) ?"):null)))){ box.innerHTML=""; return; }
+  if(replace){ const { error:de }=await sb.from("key_dates").delete().eq("academic_year",AY); if(de){ box.innerHTML=`<div class="err">${esc(de.message)}</div>`; return; } }
+  const { error }=await sb.from("key_dates").insert(out);
+  if(error){ box.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+  alert(t("Imported "+out.length+" date(s)"+(skip.length?", skipped "+skip.length:"")+".",(LANG==="fr"?("Importé(s) "+out.length+" date(s)"+(skip.length?", ignoré(s) "+skip.length:"")+"."):null))+(skip.length?"\n\n"+skip.join("\n"):""));
+  viewCalendar(v);
 }
 async function remindKeyDate(d, btn){
   const disp = d.label && d.label.trim() ? d.label : kindName(d.kind);
