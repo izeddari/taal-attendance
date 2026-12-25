@@ -115,7 +115,14 @@ const SUPABASE_URL = "https://zckffvwtdqoefucoihnt.supabase.co";
 const SUPABASE_KEY = "sb_publishable_CmREiW9JfYQNZ7Pq4eq9uQ_Oq0ogGw5";
 let RISK_THRESHOLD = Number(localStorage.getItem("risk_threshold") || 3); // unjustified absences
 /* Semester -> which year group attends it */
-const SEM_YEAR = { S1:"Year 1", S2:"Year 1", S3:"Year 2" };
+const SEM_YEAR = { S1:"Year 1", S2:"Year 1", S3:"Year 2", S4:"Year 2" };
+/* Terms: Fall runs S1+S3, Spring runs S2+S4. Each term has one shared window and one shared exam session.
+   termOf() maps a stored scope (a semester S1..S4, or a term name, or General) to its term; General/unknown -> null. */
+const TERM_OF = { S1:"Fall", S3:"Fall", S2:"Spring", S4:"Spring", Fall:"Fall", Spring:"Spring" };
+function termOf(sem){ return TERM_OF[sem] || null; }
+function termLabel(sem){ const tm=termOf(sem); return tm==="Fall"?t("Fall","Automne"):tm==="Spring"?t("Spring","Printemps"):t("General","Général"); }
+function termCalTitle(term){ return term==="Fall"?t("Fall academic calendar","Calendrier universitaire – Automne"):term==="Spring"?t("Spring academic calendar","Calendrier universitaire – Printemps"):t("Year-wide","Toute l’année"); }
+function termRank(sem){ const tm=termOf(sem); return tm==="Fall"?0:tm==="Spring"?1:2; }
 /* ====================================================== */
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -589,27 +596,30 @@ function fmtKeyDate(iso){
 }
 async function viewStudentCalendar(v){
   const { data:kd } = await sb.from("key_dates").select("*").eq("academic_year",AY);
-  const dated = (kd||[]).filter(d=>d.date).sort((a,b)=>a.date.localeCompare(b.date));
+  const dated = (kd||[]).filter(d=>d.date);
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
     <h2>${t("Academic calendar","Calendrier universitaire")} — ${esc(AY)}</h2>
-    <p class="muted small" style="margin:0 0 10px">${t("Key dates and deadlines for the year, set by the coordinator.","Dates clés et échéances de l’année, définies par le coordinateur.")}</p>
-    <table><thead><tr><th>${t("Date","Date")}</th><th>${t("Event","Événement")}</th><th>${t("Scope","Portée")}</th></tr></thead><tbody id="scalBody"></tbody></table>
+    <p class="muted small" style="margin:0">${t("Key dates and deadlines for the year, set by the coordinator.","Dates clés et échéances de l’année, définies par le coordinateur.")}</p>
   </div>`));
-  const b=$("#scalBody");
-  if(!dated.length){ b.appendChild(el(`<tr><td colspan="3"><div class="empty">${t("No dates published yet.","Aucune date publiée pour l’instant.")}</div></td></tr>`)); return; }
+  if(!dated.length){ v.appendChild(el(`<div class="card"><div class="empty">${t("No dates published yet.","Aucune date publiée pour l’instant.")}</div></div>`)); return; }
   const today=new Date(); const todayISO=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
-  let nextMarked=false;
-  dated.forEach(d=>{
-    const disp = d.label && d.label.trim() ? d.label : kindName(d.kind);
-    const past = d.date < todayISO;
-    const isNext = !past && !nextMarked; if(isNext) nextMarked=true;
-    const scope = (d.semester==="General"||!d.semester) ? t("General","Général") : d.semester;
-    const tr=el(`<tr style="${past?"opacity:.5;":""}">
-      <td class="small"${isNext?' style="font-weight:700;color:var(--brand,#12306b)"':''}>${esc(fmtKeyDate(d.date))}</td>
-      <td>${esc(disp)} <span class="muted small">· ${esc(kindName(d.kind))}</span></td>
-      <td class="muted small">${esc(scope)}</td></tr>`);
-    b.appendChild(tr);
+  [["Fall",termCalTitle("Fall")],["Spring",termCalTitle("Spring")],[null,termCalTitle(null)]].forEach(([term,title])=>{
+    const rows=dated.filter(d=>termOf(d.semester)===term).sort((a,b)=>a.date.localeCompare(b.date));
+    if(!rows.length) return;
+    const card=el(`<div class="card"><h3 style="margin:0 0 8px">${esc(title)} — ${esc(AY)}</h3>
+      <table><thead><tr><th>${t("Date","Date")}</th><th>${t("Event","Événement")}</th></tr></thead><tbody></tbody></table></div>`);
+    const tb=card.querySelector("tbody");
+    let nextMarked=false;
+    rows.forEach(d=>{
+      const disp = d.label && d.label.trim() ? d.label : kindName(d.kind);
+      const past = d.date < todayISO;
+      const isNext = !past && !nextMarked; if(isNext) nextMarked=true;
+      tb.appendChild(el(`<tr style="${past?"opacity:.5;":""}">
+        <td class="small"${isNext?' style="font-weight:700;color:var(--brand,#12306b)"':''}>${esc(fmtKeyDate(d.date))}</td>
+        <td>${esc(disp)} <span class="muted small">· ${esc(kindName(d.kind))}</span></td></tr>`));
+    });
+    v.appendChild(card);
   });
 }
 async function viewStudentProfile(v){
@@ -842,24 +852,24 @@ function go(key, btn){
 
 /* =================== MARK ATTENDANCE =================== */
 /* Build {S1:{start,end},...} from key dates (ignores entries with no date) */
-function semWindows(kds){ const w={}; (kds||[]).forEach(d=>{ if(!d.date||!d.semester||d.semester==="General")return;
-  if(d.kind==="semester_start"){ (w[d.semester] ||= {}).start=d.date; }
-  else if(d.kind==="semester_end"){ (w[d.semester] ||= {}).end=d.date; } }); return w; }
+function semWindows(kds){ const w={}; (kds||[]).forEach(d=>{ if(!d.date)return; const term=termOf(d.semester); if(!term)return;
+  if(d.kind==="semester_start"){ (w[term] ||= {}).start=d.date; }
+  else if(d.kind==="semester_end"){ (w[term] ||= {}).end=d.date; } }); return w; }
 /* A module's semester is "active" today if no window is known, or today is within it */
-function semActive(win, semester){ const w=win[semester]; if(!w) return true; const today=new Date().toISOString().slice(0,10);
+function semActive(win, semester){ const w=win[termOf(semester)]; if(!w) return true; const today=new Date().toISOString().slice(0,10);
   if(w.start && today<w.start) return false; if(w.end && today>w.end) return false; return true; }
 /* Build exam periods {midterm:[{start,end,sem}],final:[...],makeup:[...]} from *_start/*_end key dates */
 function examPeriods(kds){
   const tmp={}; // key: type|scope -> {start,end}
   (kds||[]).forEach(d=>{ if(!d.date) return; const m=/^(midterm|final|makeup)_(start|end)$/.exec(d.kind); if(!m) return;
-    const key=m[1]+"|"+(d.semester||"General"); (tmp[key] ||= {sem:(d.semester||"General")})[m[2]]=d.date; });
+    const scope=termOf(d.semester)||"General"; const key=m[1]+"|"+scope; (tmp[key] ||= {sem:scope})[m[2]]=d.date; });
   const out={midterm:[],final:[],makeup:[]};
   Object.keys(tmp).forEach(k=>{ const type=k.split("|")[0]; const r=tmp[k]; if(r.start||r.end) out[type].push(r); });
   return out;
 }
 /* Does date ds (for module semester se) fall in a period of the given type? General scope matches any semester. */
 function examPeriodHit(periods, type, ds, se){
-  return (periods[type]||[]).some(r=>{ if(r.sem!=="General" && r.sem!==se) return false;
+  return (periods[type]||[]).some(r=>{ if(r.sem!=="General" && r.sem!==termOf(se)) return false;
     if(r.start && ds<r.start) return false; if(r.end && ds>r.end) return false; return !!(r.start||r.end); });
 }
 const EXAM_TOPIC={midterm:"Evaluation: Midterm",final:"Evaluation: Final",makeup:"Evaluation: Make-up exam"};
@@ -899,7 +909,7 @@ async function viewMark(v){
   CACHE.mods = Object.fromEntries(mods.map(m=>[m.id,m]));
   { const { data:kds } = await sb.from("key_dates").select("*").eq("academic_year",AY);
     CACHE.keyDates = kds||[]; CACHE.semWin = semWindows(kds); CACHE.examPeriods = examPeriods(kds); }
-  const sems = ["S1","S2","S3"].filter(s=>mods.some(m=>m.semester===s));
+  const sems = ["S1","S2","S3","S4"].filter(s=>mods.some(m=>m.semester===s));
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
     <h2>${t("Mark attendance","Saisir les présences")}</h2>
@@ -977,11 +987,11 @@ async function loadSessions(moduleId){
   async function pickDay(ds){
     let s=byDate[ds];
     if(!s){
-      const mod=CACHE.mods[moduleId]||{}; const win=(CACHE.semWin||{})[mod.semester];
-      // #4 out-of-semester guardrail
+      const mod=CACHE.mods[moduleId]||{}; const win=(CACHE.semWin||{})[termOf(mod.semester)];
+      // #4 out-of-term guardrail
       if(win && ((win.start && ds<win.start) || (win.end && ds>win.end))){
         const range=(win.start||"?")+" – "+(win.end||"?");
-        if(!confirm(t("This date is outside the "+mod.semester+" semester ("+range+"). Create a session anyway?",(LANG==="fr"?("Cette date est en dehors du semestre "+mod.semester+" ("+range+"). Créer quand même une séance ?"):null)))) return;
+        if(!confirm(t("This date is outside the "+termLabel(mod.semester)+" term ("+range+"). Create a session anyway?",(LANG==="fr"?("Cette date est hors de la période "+termLabel(mod.semester)+" ("+range+"). Créer quand même une séance ?"):null)))) return;
       }
       // #2 soft prompt when the date falls in an exam period
       const payload={module_id:moduleId, session_date:ds, academic_year:AY};
@@ -1822,7 +1832,7 @@ async function viewModules(v){
     <div class="row">
       <input id="mCode" placeholder="${t("Code","Code")}" style="flex:1;min-width:80px">
       <input id="mName" placeholder="${t("Module name","Nom du module")}" style="flex:2;min-width:150px">
-      <select id="mSem" style="flex:1"><option>S1</option><option>S2</option><option>S3</option></select>
+      <select id="mSem" style="flex:1"><option>S1</option><option>S2</option><option>S3</option><option>S4</option></select>
       <input id="mInstr" placeholder="${t("Instructor","Enseignant")}" style="flex:2;min-width:130px">
       <button class="sm" id="mAdd">${t("Add","Ajouter")}</button>
     </div>
@@ -2042,13 +2052,13 @@ async function viewTimetable(v){
   v.appendChild(el(`<div class="card"><h2>${t("Generate sessions","Générer les séances")}</h2>
     <p class="muted small" style="margin:0 0 8px">${t("Creates dated sessions from the slots across a semester, skipping holidays and any day a module already has a session.","Crée des séances datées à partir des créneaux sur un semestre, en ignorant les jours fériés et tout jour où un module a déjà une séance.")}</p>
     <div class="row">
-      <select id="gSem" style="min-width:80px"><option>S1</option><option>S2</option><option>S3</option></select>
+      <select id="gSem" style="min-width:80px"><option>S1</option><option>S2</option><option>S3</option><option>S4</option></select>
       <input id="gStart" type="date" class="sm" style="min-width:150px">
       <input id="gEnd" type="date" class="sm" style="min-width:150px">
       <button class="sm" id="gRun">${t("Generate","Générer")}</button>
     </div>
     <div id="gInfo" class="muted small" style="margin-top:6px"></div><div id="gErr"></div></div>`));
-  function winFor(sem){ let s=null,e=null; (kds||[]).forEach(d=>{ if(d.semester===sem&&d.date){ if(d.kind==="semester_start")s=d.date; if(d.kind==="semester_end")e=d.date; } }); return {s,e}; }
+  function winFor(sem){ const term=termOf(sem); let s=null,e=null; (kds||[]).forEach(d=>{ if(termOf(d.semester)===term&&d.date){ if(d.kind==="semester_start")s=d.date; if(d.kind==="semester_end")e=d.date; } }); return {s,e}; }
   function fillWin(){ const w=winFor($("#gSem").value); $("#gStart").value=w.s||""; $("#gEnd").value=w.e||"";
     $("#gInfo").textContent=(w.s&&w.e)?t("Dates filled from your Calendar.","Dates issues de votre Calendrier."):t("No semester dates in Calendar — type them here.","Pas de dates de semestre dans le Calendrier — saisissez-les ici."); }
   $("#gSem").onchange=fillWin; fillWin();
@@ -2268,19 +2278,24 @@ function kindName(k){ const p=KIND_LABEL[k]; return p ? t(p[0],p[1]) : t("Other"
 function kindOptions(sel){ return KIND_PICK.map(k=>`<option value="${k}" ${k===sel?"selected":""}>${kindName(k)}</option>`).join(""); }
 /* The standard set seeded by "Set up standard dates" */
 const STANDARD_DATES = [
-  {kind:"semester_start", semester:"S1"},
-  {kind:"semester_end",   semester:"S1"},
-  {kind:"semester_start", semester:"S2"},
-  {kind:"semester_end",   semester:"S2"},
-  {kind:"semester_start", semester:"S3"},
-  {kind:"semester_end",   semester:"S3"},
-  {kind:"midterm_start",  semester:"General"},
-  {kind:"midterm_end",    semester:"General"},
-  {kind:"final_start",    semester:"General"},
-  {kind:"final_end",      semester:"General"},
-  {kind:"makeup_start",   semester:"General"},
-  {kind:"makeup_end",     semester:"General"},
-  {kind:"grades_due",     semester:"General"},
+  {kind:"semester_start", semester:"Fall"},
+  {kind:"semester_end",   semester:"Fall"},
+  {kind:"midterm_start",  semester:"Fall"},
+  {kind:"midterm_end",    semester:"Fall"},
+  {kind:"final_start",    semester:"Fall"},
+  {kind:"final_end",      semester:"Fall"},
+  {kind:"makeup_start",   semester:"Fall"},
+  {kind:"makeup_end",     semester:"Fall"},
+  {kind:"grades_due",     semester:"Fall"},
+  {kind:"semester_start", semester:"Spring"},
+  {kind:"semester_end",   semester:"Spring"},
+  {kind:"midterm_start",  semester:"Spring"},
+  {kind:"midterm_end",    semester:"Spring"},
+  {kind:"final_start",    semester:"Spring"},
+  {kind:"final_end",      semester:"Spring"},
+  {kind:"makeup_start",   semester:"Spring"},
+  {kind:"makeup_end",     semester:"Spring"},
+  {kind:"grades_due",     semester:"Spring"},
 ];
 
 async function viewCalendar(v){
@@ -2299,12 +2314,12 @@ async function viewCalendar(v){
       <input id="kdFile" type="file" accept=".csv,text/csv" style="display:none">
       <label class="muted small" style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="kdReplace"> ${t("Replace this year's dates first","Remplacer d’abord les dates de l’année")}</label>
     </div>
-    <div class="row" style="margin-bottom:4px"><span class="muted small">${t("Columns: date (YYYY-MM-DD), kind, label, semester. Fill the template in Excel and save as CSV.","Colonnes : date (AAAA-MM-JJ), kind, label, semester. Remplissez le modèle dans Excel et enregistrez en CSV.")}</span></div>
+    <div class="row" style="margin-bottom:4px"><span class="muted small">${t("Columns: date (YYYY-MM-DD), kind, label, semester (Fall / Spring / General). Fill the template in Excel and save as CSV.","Colonnes : date (AAAA-MM-JJ), kind, label, semester (Fall / Spring / General). Remplissez le modèle dans Excel et enregistrez en CSV.")}</span></div>
     <div id="kdImp"></div>
     <div class="row">
       <select id="kdKind" style="flex:1;min-width:140px">${kindOptions("other")}</select>
       <input id="kdLabel" placeholder="${t("Label (optional)","Intitulé (facultatif)")}" style="flex:2;min-width:150px">
-      <select id="kdSem" style="flex:1;min-width:100px"><option value="General">${t("General","Général")}</option><option>S1</option><option>S2</option><option>S3</option></select>
+      <select id="kdSem" style="flex:1;min-width:100px"><option value="Fall">${t("Fall","Automne")}</option><option value="Spring">${t("Spring","Printemps")}</option><option value="General">${t("General","Général")}</option></select>
       <input id="kdDate" type="date" style="flex:1;min-width:150px">
       <button class="sm" id="kdAdd">${t("Add","Ajouter")}</button>
     </div>
@@ -2313,9 +2328,13 @@ async function viewCalendar(v){
   </div>`));
   const b=$("#kdBody");
   if(!kd||!kd.length) b.appendChild(el(`<tr><td colspan="5"><div class="empty">${t("No dates yet.","Aucune date pour l’instant.")}</div></td></tr>`));
-  (kd||[]).forEach(d=>{
+  const kdSorted=(kd||[]).slice().sort((a,b)=>{ const ra=termRank(a.semester), rb=termRank(b.semester); if(ra!==rb)return ra-rb; return (a.date||"").localeCompare(b.date||""); });
+  let lastTerm=undefined;
+  kdSorted.forEach(d=>{
+    const term=termOf(d.semester);
+    if(term!==lastTerm){ lastTerm=term; b.appendChild(el(`<tr><td colspan="5" style="padding-top:14px;font-weight:700;color:var(--brand,#12306b)">${esc(termCalTitle(term))} — ${esc(AY)}</td></tr>`)); }
     const disp = d.label && d.label.trim() ? d.label : kindName(d.kind);
-    const tr=el(`<tr><td></td><td class="muted small">${d.kind?esc(kindName(d.kind)):"—"}</td><td>${esc(disp)}</td><td class="muted">${esc(d.semester==="General"||!d.semester?t("General","Général"):d.semester)}</td><td></td></tr>`);
+    const tr=el(`<tr><td></td><td class="muted small">${d.kind?esc(kindName(d.kind)):"—"}</td><td>${esc(disp)}</td><td class="muted">${esc(termLabel(d.semester))}</td><td></td></tr>`);
     const dinput=el(`<input type="date" class="sm" value="${esc(d.date||"")}" style="width:auto">`);
     dinput.onchange=async()=>{ const nv=dinput.value||null; const {error}=await sb.from("key_dates").update({date:nv}).eq("id",d.id); if(error)alert(error.message); };
     tr.children[0].appendChild(dinput);
@@ -2341,10 +2360,12 @@ async function viewCalendar(v){
   };
   $("#kdTmpl").onclick=()=>dl("taal-calendar-template.csv",
     "date,kind,label,semester\n"+
-    "2026-09-15,semester_start,,S1\n"+
-    "2027-01-10,semester_end,,S1\n"+
+    "2026-09-15,semester_start,,Fall\n"+
+    "2027-01-10,final_end,,Fall\n"+
+    "2027-02-02,semester_start,,Spring\n"+
+    "2027-06-20,final_end,,Spring\n"+
     "2026-11-18,holiday,Independence Day,General\n"+
-    ",other,Registration deadline,General\n");
+    ",other,Registration deadline,Fall\n");
   $("#kdPick").onclick=()=>$("#kdFile").click();
   $("#kdFile").onchange=e=>{ if(e.target.files && e.target.files[0]) importKeyDates(e.target.files[0], v); e.target.value=""; };
 }
@@ -2356,7 +2377,7 @@ async function importKeyDates(file, v){
   const ci={date:head.indexOf("date"), kind:head.indexOf("kind"), label:head.indexOf("label"), semester:head.indexOf("semester")};
   if(ci.kind<0 || ci.date<0){ box.innerHTML=`<div class="err">${t("The file needs at least a 'date' and a 'kind' column — use the template.","Le fichier doit comporter au moins une colonne « date » et une colonne « kind » — utilisez le modèle.")}</div>`; return; }
   const kindBy={}; Object.entries(KIND_LABEL).forEach(([k,p])=>{ kindBy[k.toLowerCase()]=k; kindBy[p[0].toLowerCase()]=k; kindBy[p[1].toLowerCase()]=k; });
-  const normSem=s=>{ s=(s||"").trim(); if(/^s1$/i.test(s))return"S1"; if(/^s2$/i.test(s))return"S2"; if(/^s3$/i.test(s))return"S3"; return"General"; };
+  const normSem=s=>{ s=(s||"").trim().toLowerCase(); if(s==="fall"||s==="automne"||s==="autumn")return"Fall"; if(s==="spring"||s==="printemps")return"Spring"; if(s==="s1")return"S1"; if(s==="s2")return"S2"; if(s==="s3")return"S3"; if(s==="s4")return"S4"; return"General"; };
   const normDate=s=>{ s=(s||"").trim(); if(!s)return null;
     let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/); if(m)return `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`;
     m=s.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/); if(m)return `${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`;
