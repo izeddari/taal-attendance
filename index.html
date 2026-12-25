@@ -1836,6 +1836,13 @@ async function viewModules(v){
       <input id="mInstr" placeholder="${t("Instructor","Enseignant")}" style="flex:2;min-width:130px">
       <button class="sm" id="mAdd">${t("Add","Ajouter")}</button>
     </div>
+    <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap;align-items:center">
+      <button class="sm ghost" id="mTmpl">${t("Download CSV template","Télécharger le modèle CSV")}</button>
+      <button class="sm ghost" id="mPick">${t("Import modules (CSV)…","Importer des modules (CSV)…")}</button>
+      <input id="mFile" type="file" accept=".csv,text/csv" style="display:none">
+      <span class="muted small">${t("Columns: code, name, semester (S1–S4), instructor, account_email (optional)","Colonnes : code, name, semester (S1–S4), instructor, account_email (facultatif)")}</span>
+    </div>
+    <div id="mImp"></div>
     <div id="mErr"></div>
     <p class="muted small" style="margin:10px 0 0">${t("\"Instructor\" is the name of record. \"Can mark\" links a signed-in account allowed to take attendance for the module — set it once that professor has an account, and change it anytime the module changes hands.","« Enseignant » est le nom officiel. « Peut saisir » associe un compte autorisé à saisir les présences du module — définissez-le une fois que le professeur a un compte, et modifiez-le chaque fois que le module change de main.")}</p>
     <table style="margin-top:10px"><thead><tr><th>${t("Sem","Sem")}</th><th>${t("Code","Code")}</th><th>${t("Module","Module")}</th><th>${t("Instructor","Enseignant")}</th><th>${t("Can mark (account)","Peut saisir (compte)")}</th><th></th></tr></thead><tbody id="mBody"></tbody></table>
@@ -1860,6 +1867,12 @@ async function viewModules(v){
     if(error){ $("#mErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     viewModules(v);
   };
+  $("#mTmpl").onclick=()=>dl("taal-modules-template.csv",
+    "code,name,semester,instructor,account_email\n"+
+    "PFE-01,End-of-studies project — Dupont,S4,Prof. Dupont,dupont@flsh.um5.ac.ma\n"+
+    "PFE-02,End-of-studies project — Alami,S4,Prof. Alami,\n");
+  $("#mPick").onclick=()=>$("#mFile").click();
+  $("#mFile").onchange=e=>{ if(e.target.files && e.target.files[0]) importModules(e.target.files[0], v, staff); e.target.value=""; };
 
   /* ---- Repeaters / extra enrollments (per module) ---- */
   const { data:allStudents } = await sb.from("students").select("id,full_name,student_code,year_group").eq("academic_year",AY).order("full_name");
@@ -1889,6 +1902,39 @@ async function viewModules(v){
       row.appendChild(rm); box.appendChild(row); });
   }
   if(rpMod){ rpMod.onchange=renderRepeaters; renderRepeaters(); }
+}
+
+async function importModules(file, v, staff){
+  const box=$("#mImp"); box.innerHTML=`<div class="muted small">${t("Reading","Lecture de")} ${esc(file.name)}…</div>`;
+  let rows; try{ rows=parseCSV(await file.text()); }catch(_){ box.innerHTML=`<div class="err">${t("Could not read the file.","Impossible de lire le fichier.")}</div>`; return; }
+  if(!rows.length){ box.innerHTML=`<div class="err">${t("The file is empty.","Le fichier est vide.")}</div>`; return; }
+  const head=rows[0].map(h=>h.trim().toLowerCase());
+  const ci={code:head.indexOf("code"), name:head.indexOf("name"), semester:head.indexOf("semester"), instructor:head.indexOf("instructor"), email:head.indexOf("account_email")};
+  if(ci.name<0 || ci.semester<0){ box.innerHTML=`<div class="err">${t("The file needs at least 'name' and 'semester' columns — use the template.","Le fichier doit comporter au moins les colonnes « name » et « semester » — utilisez le modèle.")}</div>`; return; }
+  const byEmail={}; (staff||[]).forEach(p=>{ if(p.email) byEmail[p.email.trim().toLowerCase()]=p.id; });
+  const validSem=new Set(["S1","S2","S3","S4"]);
+  const out=[], skip=[], note=[];
+  for(let i=1;i<rows.length;i++){
+    const r=rows[i];
+    const name=(r[ci.name]||"").trim();
+    const sem=(r[ci.semester]||"").trim().toUpperCase();
+    const code=(ci.code>=0?(r[ci.code]||""):"").trim()||null;
+    const instr=(ci.instructor>=0?(r[ci.instructor]||""):"").trim()||null;
+    const email=(ci.email>=0?(r[ci.email]||""):"").trim().toLowerCase();
+    if(!name && !sem && !code && !instr) continue;
+    if(!name){ skip.push(`${t("line","ligne")} ${i+1}: ${t("missing name","nom manquant")}`); continue; }
+    if(!validSem.has(sem)){ skip.push(`${t("line","ligne")} ${i+1}: ${t("bad semester (S1–S4)","semestre invalide (S1–S4)")} "${r[ci.semester]||""}"`); continue; }
+    let teacher_id=null;
+    if(email){ if(byEmail[email]) teacher_id=byEmail[email]; else note.push(`${t("line","ligne")} ${i+1}: ${t("no account for","aucun compte pour")} ${email} — ${t("created, link it later","créé, à lier plus tard")}`); }
+    out.push({name, code, semester:sem, teacher_name:instr, teacher_id});
+  }
+  if(!out.length){ box.innerHTML=`<div class="err">${t("No valid rows found.","Aucune ligne valide.")}${skip.length?"<br><span class='muted small'>"+skip.map(esc).join("<br>")+"</span>":""}</div>`; return; }
+  const { error }=await sb.from("modules").insert(out);
+  if(error){ box.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+  alert(t("Imported ","Importé ")+out.length+t(" module(s)."," module(s).")
+    +(skip.length?("\n\n"+t("Skipped:","Ignorés :")+"\n"+skip.join("\n")):"")
+    +(note.length?("\n\n"+t("Notes:","Notes :")+"\n"+note.join("\n")):""));
+  viewModules(v);
 }
 
 /* ====================== PROFESSORS ==================== */
