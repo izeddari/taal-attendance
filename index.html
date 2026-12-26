@@ -2006,83 +2006,120 @@ async function importModules(file, v, staff){
 }
 
 /* ====================== PILOT FEEDBACK ==================== */
+const FB_SCALE = {
+  agree:{n:5,start:1,lo:["Strongly disagree","Pas du tout d\u2019accord"],hi:["Strongly agree","Tout \u00e0 fait d\u2019accord"],na:["N/A","N/A"]},
+  ease: {n:5,start:1,lo:["Very difficult","Tr\u00e8s difficile"],hi:["Very easy","Tr\u00e8s facile"],na:["Haven\u2019t done this","Pas encore fait"]},
+  freq: {n:5,start:1,lo:["Never","Jamais"],hi:["Always","Toujours"]},
+  nps:  {n:11,start:0,lo:["Not likely","Peu probable"],hi:["Very likely","Tr\u00e8s probable"]},
+};
 const FEEDBACK_Q = {
-  student: [
-    {k:"ease",       type:"rate",   q:["How easy is the app to use?","L’application est-elle facile à utiliser ?"]},
-    {k:"attendance", type:"rate",   q:["Can you see your attendance clearly?","Voyez-vous clairement vos présences ?"]},
-    {k:"signin",     type:"choice", q:["Did sign-in and notifications work for you?","La connexion et les notifications ont-elles fonctionné ?"], opts:[["yes","Yes","Oui"],["mostly","Mostly","En partie"],["no","No","Non"]]},
-    {k:"useful",     type:"rate",   q:["Overall, how useful is it?","Dans l’ensemble, est-elle utile ?"]},
-    {k:"problems",   type:"text",   q:["Any problems or bugs you hit?","Des problèmes ou bugs rencontrés ?"]},
-    {k:"improve",    type:"text",   q:["What would make it better?","Qu’est-ce qui l’améliorerait ?"]},
+  student:[
+    {k:"account",   type:"agree", q:["Creating my account was straightforward.","La cr\u00e9ation de mon compte a \u00e9t\u00e9 simple."]},
+    {k:"signin",    type:"agree", q:["Signing in works reliably for me.","La connexion fonctionne de fa\u00e7on fiable pour moi."]},
+    {k:"easy",      type:"agree", q:["I find the app easy to use.","Je trouve l\u2019application facile \u00e0 utiliser."]},
+    {k:"checkatt",  type:"ease",  q:["Checking my attendance record is easy.","Consulter mon relev\u00e9 de pr\u00e9sence est facile."]},
+    {k:"attmatch",  type:"agree", q:["My attendance record matches what I remember of my classes.","Mon relev\u00e9 de pr\u00e9sence correspond \u00e0 ce dont je me souviens de mes cours."]},
+    {k:"calendar",  type:"ease",  q:["Reading the academic calendar is easy.","Lire le calendrier universitaire est facile."]},
+    {k:"notif",     type:"agree", q:["Notifications reach me when there\u2019s something new.","Les notifications me parviennent lorsqu\u2019il y a du nouveau."]},
+    {k:"reliable",  type:"freq",  q:["The app works without errors or crashes for me.","L\u2019application fonctionne sans erreurs ni plantages pour moi."]},
+    {k:"helps",     type:"agree", q:["The app helps me keep track of my attendance.","L\u2019application m\u2019aide \u00e0 suivre mes pr\u00e9sences."]},
+    {k:"satisfied", type:"agree", q:["Overall, I am satisfied with the app.","Dans l\u2019ensemble, je suis satisfait(e) de l\u2019application."]},
+    {k:"nps",       type:"nps",   q:["How likely are you to recommend this app to a fellow student?","Quelle est la probabilit\u00e9 que vous recommandiez cette application \u00e0 un(e) autre \u00e9tudiant(e) ?"]},
+    {k:"good",      type:"text",  q:["What works well for you?","Qu\u2019est-ce qui fonctionne bien pour vous ?"]},
+    {k:"problems",  type:"text",  q:["What problems or confusing moments have you had?","Quels probl\u00e8mes ou moments de confusion avez-vous rencontr\u00e9s ?"]},
+    {k:"improve",   type:"text",  q:["What one change would improve it most?","Quel changement l\u2019am\u00e9liorerait le plus ?"]},
   ],
-  teacher: [
-    {k:"marking",  type:"rate",   q:["How easy is marking attendance?","La saisie des présences est-elle facile ?"]},
-    {k:"offline",  type:"choice", q:["Did offline marking and syncing work?","La saisie hors ligne et la synchro ont-elles fonctionné ?"], opts:[["yes","Yes","Oui"],["mostly","Mostly","En partie"],["no","No","Non"],["na","Didn’t try","Pas essayé"]]},
-    {k:"reliable", type:"rate",   q:["How reliable has the app been?","L’application a-t-elle été fiable ?"]},
-    {k:"schedule", type:"rate",   q:["Did the calendar and sessions match your classes?","Le calendrier et les séances correspondaient-ils à vos cours ?"]},
-    {k:"useful",   type:"rate",   q:["Overall usefulness?","Utilité générale ?"]},
-    {k:"problems", type:"text",   q:["Any problems or bugs?","Des problèmes ou bugs ?"]},
-    {k:"improve",  type:"text",   q:["Suggestions to improve it?","Suggestions d’amélioration ?"]},
+  teacher:[
+    {k:"signin",   type:"agree", q:["Signing in works reliably for me.","La connexion fonctionne de fa\u00e7on fiable pour moi."]},
+    {k:"easy",     type:"agree", q:["I find the app easy to use.","Je trouve l\u2019application facile \u00e0 utiliser."]},
+    {k:"quick",    type:"agree", q:["Marking attendance is quick.","La saisie des pr\u00e9sences est rapide."]},
+    {k:"accurate", type:"agree", q:["Marking attendance is accurate \u2014 I can record what I intend.","La saisie des pr\u00e9sences est fid\u00e8le \u2014 je peux enregistrer ce que je veux."]},
+    {k:"makeup",   type:"ease",  q:["Creating a make-up or extra session is easy.","Cr\u00e9er une s\u00e9ance de rattrapage ou suppl\u00e9mentaire est facile."]},
+    {k:"schedule", type:"agree", q:["The classes shown in the app match my actual teaching schedule.","Les cours affich\u00e9s dans l\u2019application correspondent \u00e0 mon emploi du temps r\u00e9el."]},
+    {k:"offline",  type:"choice",q:["Offline marking has worked for me.","La saisie hors ligne a fonctionn\u00e9 pour moi."],opts:[["yes","Yes","Oui"],["no","No","Non"],["na","Haven\u2019t used it","Pas utilis\u00e9"]]},
+    {k:"reliable", type:"freq",  q:["The app works without errors or crashes for me.","L\u2019application fonctionne sans erreurs ni plantages pour moi."]},
+    {k:"easier",   type:"agree", q:["The app makes taking attendance easier than my previous method.","L\u2019application rend la prise des pr\u00e9sences plus facile que ma m\u00e9thode pr\u00e9c\u00e9dente."]},
+    {k:"satisfied",type:"agree", q:["Overall, I am satisfied with the app.","Dans l\u2019ensemble, je suis satisfait(e) de l\u2019application."]},
+    {k:"seminar",  type:"agree", q:["If you supervise an end-of-studies seminar: marking only your own group works correctly.","Si vous encadrez un s\u00e9minaire de fin d\u2019\u00e9tudes : la saisie limit\u00e9e \u00e0 votre seul groupe fonctionne correctement."]},
+    {k:"nps",      type:"nps",   q:["How likely are you to recommend this app to a colleague?","Quelle est la probabilit\u00e9 que vous recommandiez cette application \u00e0 un(e) coll\u00e8gue ?"]},
+    {k:"good",     type:"text",  q:["What works well for you?","Qu\u2019est-ce qui fonctionne bien pour vous ?"]},
+    {k:"problems", type:"text",  q:["What problems or bugs have you encountered?","Quels probl\u00e8mes ou bugs avez-vous rencontr\u00e9s ?"]},
+    {k:"improve",  type:"text",  q:["What one change would help you most?","Quel changement vous aiderait le plus ?"]},
   ],
-  coordinator: [
-    {k:"manage",     type:"rate", q:["Ease of managing students, modules, timetable?","Facilité de gestion (étudiants, modules, emploi du temps) ?"]},
-    {k:"reliable",   type:"rate", q:["Reliability?","Fiabilité ?"]},
-    {k:"reports",    type:"rate", q:["Usefulness of reports and dashboard?","Utilité des rapports et du tableau de bord ?"]},
-    {k:"confidence", type:"rate", q:["Confidence to go to full production?","Confiance pour un passage en production complète ?"]},
-    {k:"pain",       type:"text", q:["Biggest pain point?","Principal point de friction ?"]},
-    {k:"improve",    type:"text", q:["What to improve before full rollout?","À améliorer avant le déploiement complet ?"]},
+  coordinator:[
+    {k:"setstu",   type:"ease",  q:["Setting up students is easy.","Configurer les \u00e9tudiants est facile."]},
+    {k:"setmod",   type:"ease",  q:["Setting up modules is easy.","Configurer les modules est facile."]},
+    {k:"settt",    type:"ease",  q:["Setting up the timetable is easy.","Configurer l\u2019emploi du temps est facile."]},
+    {k:"setcal",   type:"ease",  q:["Setting up the academic calendar is easy.","Configurer le calendrier universitaire est facile."]},
+    {k:"csv",      type:"agree", q:["Importing data by CSV works as I expect.","L\u2019import de donn\u00e9es par CSV fonctionne comme pr\u00e9vu."]},
+    {k:"staff",    type:"ease",  q:["Managing professor accounts is easy.","G\u00e9rer les comptes enseignants est facile."]},
+    {k:"dash",     type:"agree", q:["The dashboard gives me a clear picture of attendance.","Le tableau de bord me donne une vision claire des pr\u00e9sences."]},
+    {k:"reports",  type:"agree", q:["The reports give me the information I need.","Les rapports me donnent les informations dont j\u2019ai besoin."]},
+    {k:"reliable", type:"freq",  q:["The app works without errors or crashes.","L\u2019application fonctionne sans erreurs ni plantages."]},
+    {k:"datasafe", type:"agree", q:["I feel confident the data is safe and recoverable.","J\u2019ai confiance dans le fait que les donn\u00e9es sont s\u00e9curis\u00e9es et r\u00e9cup\u00e9rables."]},
+    {k:"better",   type:"agree", q:["The app is a better way to run attendance than our previous method.","L\u2019application est une meilleure fa\u00e7on de g\u00e9rer les pr\u00e9sences que notre m\u00e9thode pr\u00e9c\u00e9dente."]},
+    {k:"official", type:"agree", q:["I feel confident relying on this app for official attendance records.","J\u2019ai confiance pour m\u2019appuyer sur cette application pour les relev\u00e9s officiels de pr\u00e9sence."]},
+    {k:"ready",    type:"agree", q:["I am ready to move this from pilot to full production.","Je suis pr\u00eat(e) \u00e0 faire passer l\u2019application du pilote \u00e0 la production compl\u00e8te."]},
+    {k:"nps",      type:"nps",   q:["How likely are you to recommend this app to another programme coordinator?","Quelle est la probabilit\u00e9 que vous recommandiez cette application \u00e0 un(e) autre coordinateur(trice) de programme ?"]},
+    {k:"pain",     type:"text",  q:["What is the biggest pain point for you right now?","Quel est votre principal point de friction actuellement ?"]},
+    {k:"fix",      type:"text",  q:["What must be fixed or added before full rollout?","Que faut-il corriger ou ajouter avant le d\u00e9ploiement complet ?"]},
+    {k:"better2",  type:"text",  q:["What has worked better than expected?","Qu\u2019est-ce qui a mieux fonctionn\u00e9 que pr\u00e9vu ?"]},
   ],
 };
 function feedbackRole(){ return ME.role==="coordinator"?"coordinator":(ME.role==="teacher"?"teacher":"student"); }
-function roleLabel(role){ return t(role==="student"?"Student":role==="teacher"?"Professor":"Coordinator", role==="student"?"Étudiant":role==="teacher"?"Professeur":"Coordinateur"); }
+function roleLabel(role){ return t(role==="student"?"Student":role==="teacher"?"Professor":"Coordinator", role==="student"?"\u00c9tudiant":role==="teacher"?"Professeur":"Coordinateur"); }
 function renderFeedbackForm(host, role){
   const qs=FEEDBACK_Q[role]||[];
-  const card=el(`<div class="card"><h2>${t("Pilot feedback","Avis sur le pilote")} — ${esc(roleLabel(role))}</h2>
-    <p class="muted small" style="margin:0 0 8px">${t("Anonymous — your name is not recorded. Tell us how the app is working during the pilot.","Anonyme — votre nom n’est pas enregistré. Dites-nous comment l’application fonctionne pendant le pilote.")}</p>
+  const card=el(`<div class="card"><h2>${t("Pilot feedback","Avis sur le pilote")} \u2014 ${esc(roleLabel(role))}</h2>
+    <p class="muted small" style="margin:0 0 8px">${t("Anonymous \u2014 your name is not recorded. Tell us how the app is working during the pilot.","Anonyme \u2014 votre nom n\u2019est pas enregistr\u00e9. Dites-nous comment l\u2019application fonctionne pendant le pilote.")}</p>
     <div id="fbBody"></div>
-    <div class="row" style="margin-top:8px"><button class="sm" id="fbSend">${t("Submit feedback","Envoyer l’avis")}</button></div>
+    <div class="row" style="margin-top:8px"><button class="sm" id="fbSend">${t("Submit feedback","Envoyer l\u2019avis")}</button></div>
     <div id="fbMsg"></div></div>`);
   host.appendChild(card);
   const b=card.querySelector("#fbBody");
   qs.forEach(it=>{
     const lab=t(it.q[0],it.q[1]);
-    if(it.type==="rate"){
-      const row=el(`<div style="margin:8px 0"><div class="small">${esc(lab)}</div><div class="row fbpick" data-k="${it.k}" style="gap:4px;margin-top:3px"></div></div>`);
-      const rr=row.querySelector(".fbpick");
-      for(let n=1;n<=5;n++){ const bt=el(`<button class="sm ghost" data-v="${n}" style="min-width:34px">${n}</button>`); bt.onclick=()=>{ rr.querySelectorAll("button").forEach(x=>x.classList.add("ghost")); bt.classList.remove("ghost"); rr.dataset.val=String(n); }; rr.appendChild(bt); }
-      b.appendChild(row);
+    const sc=FB_SCALE[it.type];
+    if(sc){
+      const wrap=el(`<div style="margin:10px 0"><div class="small">${esc(lab)}</div></div>`);
+      const rr=el(`<div class="row fbpick" data-k="${it.k}" style="gap:4px;margin-top:4px;flex-wrap:wrap"></div>`);
+      for(let i=0;i<sc.n;i++){ const val=sc.start+i; const bt=el(`<button class="sm ghost" data-v="${val}" style="min-width:32px">${val}</button>`); bt.onclick=()=>{ rr.querySelectorAll("button").forEach(x=>x.classList.add("ghost")); bt.classList.remove("ghost"); rr.dataset.val=String(val); }; rr.appendChild(bt); }
+      if(sc.na){ const bt=el(`<button class="sm ghost" data-v="na">${esc(t(sc.na[0],sc.na[1]))}</button>`); bt.onclick=()=>{ rr.querySelectorAll("button").forEach(x=>x.classList.add("ghost")); bt.classList.remove("ghost"); rr.dataset.val="na"; }; rr.appendChild(bt); }
+      wrap.appendChild(rr);
+      wrap.appendChild(el(`<div class="row" style="justify-content:space-between;margin-top:2px"><span class="muted" style="font-size:.72rem">${esc(t(sc.lo[0],sc.lo[1]))}</span><span class="muted" style="font-size:.72rem">${esc(t(sc.hi[0],sc.hi[1]))}</span></div>`));
+      b.appendChild(wrap);
     } else if(it.type==="choice"){
-      const row=el(`<div style="margin:8px 0"><div class="small">${esc(lab)}</div><div class="row fbpick" data-k="${it.k}" style="gap:4px;margin-top:3px;flex-wrap:wrap"></div></div>`);
-      const rr=row.querySelector(".fbpick");
+      const wrap=el(`<div style="margin:10px 0"><div class="small">${esc(lab)}</div></div>`);
+      const rr=el(`<div class="row fbpick" data-k="${it.k}" style="gap:4px;margin-top:4px;flex-wrap:wrap"></div>`);
       it.opts.forEach(([val,en,fr])=>{ const bt=el(`<button class="sm ghost" data-v="${esc(val)}">${esc(t(en,fr))}</button>`); bt.onclick=()=>{ rr.querySelectorAll("button").forEach(x=>x.classList.add("ghost")); bt.classList.remove("ghost"); rr.dataset.val=val; }; rr.appendChild(bt); });
-      b.appendChild(row);
+      wrap.appendChild(rr); b.appendChild(wrap);
     } else {
-      b.appendChild(el(`<div style="margin:8px 0"><div class="small">${esc(lab)}</div><textarea class="fbtext" data-k="${it.k}" rows="2" style="width:100%;margin-top:3px"></textarea></div>`));
+      b.appendChild(el(`<div style="margin:10px 0"><div class="small">${esc(lab)}</div><textarea class="fbtext" data-k="${it.k}" rows="2" style="width:100%;margin-top:3px"></textarea></div>`));
     }
   });
   card.querySelector("#fbSend").onclick=async()=>{
     const answers={};
     qs.forEach(it=>{
       if(it.type==="text"){ const ta=b.querySelector(`.fbtext[data-k="${it.k}"]`); const val=(ta.value||"").trim(); if(val) answers[it.k]=val; }
-      else { const rr=b.querySelector(`.fbpick[data-k="${it.k}"]`); if(rr && rr.dataset.val!=null) answers[it.k]=(it.type==="rate"?Number(rr.dataset.val):rr.dataset.val); }
+      else { const rr=b.querySelector(`.fbpick[data-k="${it.k}"]`); const val=rr&&rr.dataset.val; if(val!=null){ if(FB_SCALE[it.type]){ if(val!=="na") answers[it.k]=Number(val); } else { answers[it.k]=val; } } }
     });
-    if(!Object.keys(answers).length){ card.querySelector("#fbMsg").innerHTML=`<div class="err">${t("Please answer at least one question.","Veuillez répondre à au moins une question.")}</div>`; return; }
+    if(!Object.keys(answers).length){ card.querySelector("#fbMsg").innerHTML=`<div class="err">${t("Please answer at least one question.","Veuillez r\u00e9pondre \u00e0 au moins une question.")}</div>`; return; }
     const { error }=await sb.from("feedback").insert({ role, academic_year:AY, answers });
     if(error){ card.querySelector("#fbMsg").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
-    card.innerHTML=`<div class="ok">${t("Thank you — your feedback was submitted anonymously.","Merci — votre avis a été envoyé anonymement.")}</div>`;
+    card.innerHTML=`<div class="ok">${t("Thank you \u2014 your feedback was submitted anonymously.","Merci \u2014 votre avis a \u00e9t\u00e9 envoy\u00e9 anonymement.")}</div>`;
     try{ localStorage.setItem("taal_fb_"+role+"_"+AY,"1"); }catch(_){}
   };
 }
 async function viewStudentFeedback(v){
   v.innerHTML="";
-  if(!feedbackWindowOpen()){ v.appendChild(el(`<div class="card"><div class="empty">${t("Feedback is not open right now.","Les avis ne sont pas ouverts pour l’instant.")}</div></div>`)); return; }
+  if(!feedbackWindowOpen()){ v.appendChild(el(`<div class="card"><div class="empty">${t("Feedback is not open right now.","Les avis ne sont pas ouverts pour l\u2019instant.")}</div></div>`)); return; }
   renderFeedbackForm(v,"student");
 }
 async function viewFeedback(v){
   v.innerHTML="";
   const role=feedbackRole();
   if(role==="coordinator"){ await renderFeedbackWindowCtrl(v); renderFeedbackForm(v, role); await renderFeedbackResults(v); return; }
-  if(!feedbackWindowOpen()){ v.appendChild(el(`<div class="card"><div class="empty">${t("Feedback is not open right now.","Les avis ne sont pas ouverts pour l’instant.")}</div></div>`)); return; }
+  if(!feedbackWindowOpen()){ v.appendChild(el(`<div class="card"><div class="empty">${t("Feedback is not open right now.","Les avis ne sont pas ouverts pour l\u2019instant.")}</div></div>`)); return; }
   renderFeedbackForm(v, role);
 }
 async function renderFeedbackWindowCtrl(v){
@@ -2091,19 +2128,19 @@ async function renderFeedbackWindowCtrl(v){
   const now=Date.now();
   const open = setg && setg.feedback_open_from && now>=new Date(setg.feedback_open_from).getTime() && (!setg.feedback_open_until || now<=new Date(setg.feedback_open_until).getTime());
   const card=el(`<div class="card">
-    <h2>${t("Feedback window","Fenêtre des avis")}</h2>
-    <p class="muted small" style="margin:0 0 8px">${t("The Feedback tab appears for students and professors only between these dates. Leave “Until” blank for no end date. You (coordinator) always have access.","L’onglet Avis n’apparaît pour les étudiants et enseignants qu’entre ces dates. Laissez « Au » vide pour ne pas fixer de fin. Vous (coordinateur) y avez toujours accès.")}</p>
+    <h2>${t("Feedback window","Fen\u00eatre des avis")}</h2>
+    <p class="muted small" style="margin:0 0 8px">${t("The Feedback tab appears for students and professors only between these dates. Leave \u201cUntil\u201d blank for no end date. You (coordinator) always have access.","L\u2019onglet Avis n\u2019appara\u00eet pour les \u00e9tudiants et enseignants qu\u2019entre ces dates. Laissez \u00ab Au \u00bb vide pour ne pas fixer de fin. Vous (coordinateur) y avez toujours acc\u00e8s.")}</p>
     <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
       <label class="small">${t("From","Du")} <input id="fwFrom" type="datetime-local" class="sm" value="${esc(toLocal(setg&&setg.feedback_open_from))}"></label>
       <label class="small">${t("Until","Au")} <input id="fwUntil" type="datetime-local" class="sm" value="${esc(toLocal(setg&&setg.feedback_open_until))}"></label>
       <button class="sm" id="fwSave">${t("Save","Enregistrer")}</button>
       <button class="sm ghost" id="fwClear">${t("Close now","Fermer maintenant")}</button>
-      <span class="small ${open?'ok':'muted'}">${open?t("Open now","Ouvert"):t("Closed","Fermé")}</span>
+      <span class="small ${open?'ok':'muted'}">${open?t("Open now","Ouvert"):t("Closed","Ferm\u00e9")}</span>
     </div><div id="fwMsg"></div></div>`);
   v.appendChild(card);
   card.querySelector("#fwSave").onclick=async()=>{
     const f=$("#fwFrom").value, u=$("#fwUntil").value;
-    if(!f){ $("#fwMsg").innerHTML=`<div class="err">${t("Set a “From” date.","Indiquez une date « Du ».")}</div>`; return; }
+    if(!f){ $("#fwMsg").innerHTML=`<div class="err">${t("Set a \u201cFrom\u201d date.","Indiquez une date \u00ab Du \u00bb.")}</div>`; return; }
     const from=new Date(f).toISOString(), until=u?new Date(u).toISOString():null;
     const { error }=await sb.from("settings").update({ feedback_open_from:from, feedback_open_until:until }).eq("id",1);
     if(error){ $("#fwMsg").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
@@ -2117,27 +2154,35 @@ async function renderFeedbackWindowCtrl(v){
 }
 async function renderFeedbackResults(v){
   const { data:rows, error }=await sb.from("feedback").select("*").order("created_at",{ascending:false});
-  const card=el(`<div class="card"><h2>${t("Feedback results","Résultats des avis")}</h2><div id="fbRes"></div></div>`);
+  const card=el(`<div class="card"><h2>${t("Feedback results","R\u00e9sultats des avis")}</h2><div id="fbRes"></div></div>`);
   v.appendChild(card);
   const host=card.querySelector("#fbRes");
   if(error){ host.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
-  if(!rows||!rows.length){ host.innerHTML=`<div class="empty">${t("No responses yet.","Aucune réponse pour l’instant.")}</div>`; return; }
+  if(!rows||!rows.length){ host.innerHTML=`<div class="empty">${t("No responses yet.","Aucune r\u00e9ponse pour l\u2019instant.")}</div>`; return; }
+  const nums=(rr,k)=>rr.map(r=>Number(r.answers&&r.answers[k])).filter(n=>!isNaN(n));
   ["student","teacher","coordinator"].forEach(role=>{
     const rr=rows.filter(r=>r.role===role); if(!rr.length) return;
     host.appendChild(el(`<h3 style="margin:12px 0 4px">${esc(roleLabel(role))} (${rr.length})</h3>`));
     (FEEDBACK_Q[role]||[]).forEach(it=>{
       const lab=t(it.q[0],it.q[1]);
-      if(it.type==="rate"){
-        const vals=rr.map(r=>Number(r.answers&&r.answers[it.k])).filter(n=>!isNaN(n));
-        const avg=vals.length?(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(1):"—";
-        host.appendChild(el(`<div class="small" style="margin:2px 0"><strong>${esc(avg)}</strong>/5 · ${esc(lab)} <span class="muted">(${vals.length})</span></div>`));
+      if(it.type==="nps"){
+        const vals=nums(rr,it.k);
+        if(!vals.length){ host.appendChild(el(`<div class="small" style="margin:2px 0">\u2014 \u00b7 ${esc(lab)} <span class="muted">(0)</span></div>`)); return; }
+        const avg=(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(1);
+        const prom=vals.filter(n=>n>=9).length, det=vals.filter(n=>n<=6).length;
+        const nps=Math.round((prom-det)/vals.length*100);
+        host.appendChild(el(`<div class="small" style="margin:2px 0"><strong>${esc(avg)}</strong>/10 \u00b7 ${t("NPS","NPS")} <strong>${nps}</strong> \u00b7 ${esc(lab)} <span class="muted">(${vals.length})</span></div>`));
+      } else if(FB_SCALE[it.type]){
+        const vals=nums(rr,it.k);
+        const avg=vals.length?(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(1):"\u2014";
+        host.appendChild(el(`<div class="small" style="margin:2px 0"><strong>${esc(avg)}</strong>/5 \u00b7 ${esc(lab)} <span class="muted">(${vals.length})</span></div>`));
       } else if(it.type==="choice"){
         const tally={}; rr.forEach(r=>{ const x=r.answers&&r.answers[it.k]; if(x) tally[x]=(tally[x]||0)+1; });
-        const parts=it.opts.filter(o=>tally[o[0]]).map(o=>`${esc(t(o[1],o[2]))}: ${tally[o[0]]}`).join(" · ")||"—";
-        host.appendChild(el(`<div class="small" style="margin:2px 0">${esc(lab)} — ${esc(parts)}</div>`));
+        const parts=it.opts.filter(o=>tally[o[0]]).map(o=>`${esc(t(o[1],o[2]))}: ${tally[o[0]]}`).join(" \u00b7 ")||"\u2014";
+        host.appendChild(el(`<div class="small" style="margin:2px 0">${esc(lab)} \u2014 ${esc(parts)}</div>`));
       } else {
         const texts=rr.map(r=>r.answers&&r.answers[it.k]).filter(Boolean);
-        if(texts.length) host.appendChild(el(`<details style="margin:3px 0"><summary class="small">${esc(lab)} (${texts.length})</summary>${texts.map(x=>`<div class="muted small" style="margin:3px 0 3px 10px">• ${esc(x)}</div>`).join("")}</details>`));
+        if(texts.length) host.appendChild(el(`<details style="margin:3px 0"><summary class="small">${esc(lab)} (${texts.length})</summary>${texts.map(x=>`<div class="muted small" style="margin:3px 0 3px 10px">\u2022 ${esc(x)}</div>`).join("")}</details>`));
       }
     });
   });
