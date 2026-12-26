@@ -163,6 +163,7 @@ function wireLangToggle(scope){
 let ME = null;            // profile {id,email,full_name,role}
 let CACHE = {};           // small in-memory cache
 let AY = "2026-2027";     // current academic year (from settings)
+let FB_WIN = { from:null, until:null };   // pilot-feedback window (from settings)
 let VIEW_AS = null;       // coordinator "view as professor" (profile object or null)
 function effCoord(){ return ME && ME.role==="coordinator" && !VIEW_AS; }
 function effId(){ return VIEW_AS ? VIEW_AS.id : (ME ? ME.id : null); }
@@ -180,10 +181,18 @@ async function boot(){
   const { data:prof, error } = await sb.from("profiles").select("*").eq("id", session.user.id).single();
   if(error || !prof){ renderLogin(t("Signed in, but no profile row was found. Ask the coordinator to check your account.","Connexion réussie, mais aucun profil n’a été trouvé. Demandez au coordinateur de vérifier votre compte.")); return; }
   ME = prof;
-  const { data:st } = await sb.from("settings").select("current_academic_year").eq("id",1).single();
+  const { data:st } = await sb.from("settings").select("current_academic_year,feedback_open_from,feedback_open_until").eq("id",1).single();
   if(st && st.current_academic_year) AY = st.current_academic_year;
+  FB_WIN = st ? { from:st.feedback_open_from, until:st.feedback_open_until } : { from:null, until:null };
   if(ME.role==="student"){ return routeStudent(); }
   renderApp();
+}
+function feedbackWindowOpen(){
+  if(!FB_WIN || !FB_WIN.from) return false;
+  const now=Date.now();
+  const okFrom = now >= new Date(FB_WIN.from).getTime();
+  const okUntil = !FB_WIN.until || now <= new Date(FB_WIN.until).getTime();
+  return okFrom && okUntil;
 }
 async function signupWindowOpen(){
   const { data } = await sb.from("settings").select("signup_open_from,signup_open_until").eq("id",1).single();
@@ -437,7 +446,8 @@ async function renderStudentApp(){
   $("#out").onclick=logout;
   $("#chpw").onclick=changePassword;
   wireNotif();
-  const tabs=[["attendance",t("My attendance","Mes présences")],["calendar",t("Calendar","Calendrier")],["messages",t("Messages","Messages")],["profile",t("My profile","Mon profil")]];
+  let tabs=[["attendance",t("My attendance","Mes présences")],["calendar",t("Calendar","Calendrier")],["messages",t("Messages","Messages")],["feedback",t("Feedback","Avis")],["profile",t("My profile","Mon profil")]];
+  if(!feedbackWindowOpen()) tabs=tabs.filter(x=>x[0]!=="feedback");
   const tbar=$("#stabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>goStudent(k,b); tbar.appendChild(b); });
   goStudent(STU_TAB, [...tbar.children].find(b=>b.dataset.k===STU_TAB) || tbar.firstChild);
@@ -447,7 +457,7 @@ function goStudent(key, btn){
   document.querySelectorAll("#stabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#stabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#sview"); v.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
-  ({ attendance:viewStudentAttendance, calendar:viewStudentCalendar, messages:viewStudentMessages, profile:viewStudentProfile }[key])(v);
+  ({ attendance:viewStudentAttendance, calendar:viewStudentCalendar, messages:viewStudentMessages, feedback:viewStudentFeedback, profile:viewStudentProfile }[key])(v);
 }
 function chatBubbles(rows, mineRole){
   if(!rows.length) return `<div class="empty">${t("No messages yet. Say hello.","Aucun message. Lancez la conversation.")}</div>`;
@@ -814,9 +824,10 @@ function renderApp(){
   initNet();
   wireNotif();
   maybeAutoPromptPush();   // professors/coordinator: treated as default-on
-  const tabs = isCo
-    ? [["mark",t("Mark attendance","Saisir les présences")],["dash",t("Dashboard","Tableau de bord")],["reports",t("Reports","Rapports")],["timetable",t("Timetable","Emploi du temps")],["calendar",t("Calendar","Calendrier")],["students",t("Students","Étudiants")],["photos",t("Photos","Photos")],["modules",t("Modules","Modules")],["staff",t("Professors","Professeurs")],["signups",t("Sign-ups","Inscriptions")],["chat",t("Student chat","Messagerie étudiants")],["messages",t("Messages","Messages")]]
-    : [["mark",t("Mark attendance","Saisir les présences")],["timetable",t("Timetable","Emploi du temps")],["lookup",t("Student lookup","Recherche d’étudiant")],["chat",t("Student chat","Messagerie étudiants")],["messages",t("Messages","Messages")]];
+  let tabs = isCo
+    ? [["mark",t("Mark attendance","Saisir les présences")],["dash",t("Dashboard","Tableau de bord")],["reports",t("Reports","Rapports")],["timetable",t("Timetable","Emploi du temps")],["calendar",t("Calendar","Calendrier")],["students",t("Students","Étudiants")],["photos",t("Photos","Photos")],["modules",t("Modules","Modules")],["staff",t("Professors","Professeurs")],["signups",t("Sign-ups","Inscriptions")],["chat",t("Student chat","Messagerie étudiants")],["messages",t("Messages","Messages")],["feedback",t("Feedback","Avis")]]
+    : [["mark",t("Mark attendance","Saisir les présences")],["timetable",t("Timetable","Emploi du temps")],["lookup",t("Student lookup","Recherche d’étudiant")],["chat",t("Student chat","Messagerie étudiants")],["messages",t("Messages","Messages")],["feedback",t("Feedback","Avis")]];
+  if(!isCo && !feedbackWindowOpen()) tabs=tabs.filter(x=>x[0]!=="feedback");
   const tbar=$("#tabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>go(k,b); tbar.appendChild(b); });
   renderAYBar();
@@ -847,7 +858,7 @@ function go(key, btn){
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#tabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#view"); v.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
-  ({ mark:viewMark, dash:viewDash, reports:viewReports, timetable:viewTimetable, calendar:viewCalendar, lookup:viewLookup, students:viewStudents, photos:viewPhotos, modules:viewModules, staff:viewStaff, signups:viewSignups, chat:viewStaffChat, messages:viewMessages }[key])(v);
+  ({ mark:viewMark, dash:viewDash, reports:viewReports, timetable:viewTimetable, calendar:viewCalendar, lookup:viewLookup, students:viewStudents, photos:viewPhotos, modules:viewModules, staff:viewStaff, signups:viewSignups, chat:viewStaffChat, messages:viewMessages, feedback:viewFeedback }[key])(v);
 }
 
 /* =================== MARK ATTENDANCE =================== */
@@ -1992,6 +2003,143 @@ async function importModules(file, v, staff){
     +(skip.length?("\n\n"+t("Skipped:","Ignorés :")+"\n"+skip.join("\n")):"")
     +(note.length?("\n\n"+t("Notes:","Notes :")+"\n"+note.join("\n")):""));
   viewModules(v);
+}
+
+/* ====================== PILOT FEEDBACK ==================== */
+const FEEDBACK_Q = {
+  student: [
+    {k:"ease",       type:"rate",   q:["How easy is the app to use?","L’application est-elle facile à utiliser ?"]},
+    {k:"attendance", type:"rate",   q:["Can you see your attendance clearly?","Voyez-vous clairement vos présences ?"]},
+    {k:"signin",     type:"choice", q:["Did sign-in and notifications work for you?","La connexion et les notifications ont-elles fonctionné ?"], opts:[["yes","Yes","Oui"],["mostly","Mostly","En partie"],["no","No","Non"]]},
+    {k:"useful",     type:"rate",   q:["Overall, how useful is it?","Dans l’ensemble, est-elle utile ?"]},
+    {k:"problems",   type:"text",   q:["Any problems or bugs you hit?","Des problèmes ou bugs rencontrés ?"]},
+    {k:"improve",    type:"text",   q:["What would make it better?","Qu’est-ce qui l’améliorerait ?"]},
+  ],
+  teacher: [
+    {k:"marking",  type:"rate",   q:["How easy is marking attendance?","La saisie des présences est-elle facile ?"]},
+    {k:"offline",  type:"choice", q:["Did offline marking and syncing work?","La saisie hors ligne et la synchro ont-elles fonctionné ?"], opts:[["yes","Yes","Oui"],["mostly","Mostly","En partie"],["no","No","Non"],["na","Didn’t try","Pas essayé"]]},
+    {k:"reliable", type:"rate",   q:["How reliable has the app been?","L’application a-t-elle été fiable ?"]},
+    {k:"schedule", type:"rate",   q:["Did the calendar and sessions match your classes?","Le calendrier et les séances correspondaient-ils à vos cours ?"]},
+    {k:"useful",   type:"rate",   q:["Overall usefulness?","Utilité générale ?"]},
+    {k:"problems", type:"text",   q:["Any problems or bugs?","Des problèmes ou bugs ?"]},
+    {k:"improve",  type:"text",   q:["Suggestions to improve it?","Suggestions d’amélioration ?"]},
+  ],
+  coordinator: [
+    {k:"manage",     type:"rate", q:["Ease of managing students, modules, timetable?","Facilité de gestion (étudiants, modules, emploi du temps) ?"]},
+    {k:"reliable",   type:"rate", q:["Reliability?","Fiabilité ?"]},
+    {k:"reports",    type:"rate", q:["Usefulness of reports and dashboard?","Utilité des rapports et du tableau de bord ?"]},
+    {k:"confidence", type:"rate", q:["Confidence to go to full production?","Confiance pour un passage en production complète ?"]},
+    {k:"pain",       type:"text", q:["Biggest pain point?","Principal point de friction ?"]},
+    {k:"improve",    type:"text", q:["What to improve before full rollout?","À améliorer avant le déploiement complet ?"]},
+  ],
+};
+function feedbackRole(){ return ME.role==="coordinator"?"coordinator":(ME.role==="teacher"?"teacher":"student"); }
+function roleLabel(role){ return t(role==="student"?"Student":role==="teacher"?"Professor":"Coordinator", role==="student"?"Étudiant":role==="teacher"?"Professeur":"Coordinateur"); }
+function renderFeedbackForm(host, role){
+  const qs=FEEDBACK_Q[role]||[];
+  const card=el(`<div class="card"><h2>${t("Pilot feedback","Avis sur le pilote")} — ${esc(roleLabel(role))}</h2>
+    <p class="muted small" style="margin:0 0 8px">${t("Anonymous — your name is not recorded. Tell us how the app is working during the pilot.","Anonyme — votre nom n’est pas enregistré. Dites-nous comment l’application fonctionne pendant le pilote.")}</p>
+    <div id="fbBody"></div>
+    <div class="row" style="margin-top:8px"><button class="sm" id="fbSend">${t("Submit feedback","Envoyer l’avis")}</button></div>
+    <div id="fbMsg"></div></div>`);
+  host.appendChild(card);
+  const b=card.querySelector("#fbBody");
+  qs.forEach(it=>{
+    const lab=t(it.q[0],it.q[1]);
+    if(it.type==="rate"){
+      const row=el(`<div style="margin:8px 0"><div class="small">${esc(lab)}</div><div class="row fbpick" data-k="${it.k}" style="gap:4px;margin-top:3px"></div></div>`);
+      const rr=row.querySelector(".fbpick");
+      for(let n=1;n<=5;n++){ const bt=el(`<button class="sm ghost" data-v="${n}" style="min-width:34px">${n}</button>`); bt.onclick=()=>{ rr.querySelectorAll("button").forEach(x=>x.classList.add("ghost")); bt.classList.remove("ghost"); rr.dataset.val=String(n); }; rr.appendChild(bt); }
+      b.appendChild(row);
+    } else if(it.type==="choice"){
+      const row=el(`<div style="margin:8px 0"><div class="small">${esc(lab)}</div><div class="row fbpick" data-k="${it.k}" style="gap:4px;margin-top:3px;flex-wrap:wrap"></div></div>`);
+      const rr=row.querySelector(".fbpick");
+      it.opts.forEach(([val,en,fr])=>{ const bt=el(`<button class="sm ghost" data-v="${esc(val)}">${esc(t(en,fr))}</button>`); bt.onclick=()=>{ rr.querySelectorAll("button").forEach(x=>x.classList.add("ghost")); bt.classList.remove("ghost"); rr.dataset.val=val; }; rr.appendChild(bt); });
+      b.appendChild(row);
+    } else {
+      b.appendChild(el(`<div style="margin:8px 0"><div class="small">${esc(lab)}</div><textarea class="fbtext" data-k="${it.k}" rows="2" style="width:100%;margin-top:3px"></textarea></div>`));
+    }
+  });
+  card.querySelector("#fbSend").onclick=async()=>{
+    const answers={};
+    qs.forEach(it=>{
+      if(it.type==="text"){ const ta=b.querySelector(`.fbtext[data-k="${it.k}"]`); const val=(ta.value||"").trim(); if(val) answers[it.k]=val; }
+      else { const rr=b.querySelector(`.fbpick[data-k="${it.k}"]`); if(rr && rr.dataset.val!=null) answers[it.k]=(it.type==="rate"?Number(rr.dataset.val):rr.dataset.val); }
+    });
+    if(!Object.keys(answers).length){ card.querySelector("#fbMsg").innerHTML=`<div class="err">${t("Please answer at least one question.","Veuillez répondre à au moins une question.")}</div>`; return; }
+    const { error }=await sb.from("feedback").insert({ role, academic_year:AY, answers });
+    if(error){ card.querySelector("#fbMsg").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    card.innerHTML=`<div class="ok">${t("Thank you — your feedback was submitted anonymously.","Merci — votre avis a été envoyé anonymement.")}</div>`;
+    try{ localStorage.setItem("taal_fb_"+role+"_"+AY,"1"); }catch(_){}
+  };
+}
+async function viewStudentFeedback(v){
+  v.innerHTML="";
+  if(!feedbackWindowOpen()){ v.appendChild(el(`<div class="card"><div class="empty">${t("Feedback is not open right now.","Les avis ne sont pas ouverts pour l’instant.")}</div></div>`)); return; }
+  renderFeedbackForm(v,"student");
+}
+async function viewFeedback(v){
+  v.innerHTML="";
+  const role=feedbackRole();
+  if(role==="coordinator"){ await renderFeedbackWindowCtrl(v); renderFeedbackForm(v, role); await renderFeedbackResults(v); return; }
+  if(!feedbackWindowOpen()){ v.appendChild(el(`<div class="card"><div class="empty">${t("Feedback is not open right now.","Les avis ne sont pas ouverts pour l’instant.")}</div></div>`)); return; }
+  renderFeedbackForm(v, role);
+}
+async function renderFeedbackWindowCtrl(v){
+  const { data:setg }=await sb.from("settings").select("feedback_open_from,feedback_open_until").eq("id",1).single();
+  const now=Date.now();
+  const open = setg && setg.feedback_open_from && now>=new Date(setg.feedback_open_from).getTime() && (!setg.feedback_open_until || now<=new Date(setg.feedback_open_until).getTime());
+  const card=el(`<div class="card">
+    <h2>${t("Feedback window","Fenêtre des avis")}</h2>
+    <p class="muted small" style="margin:0 0 8px">${t("The Feedback tab appears for students and professors only between these dates. Leave “Until” blank for no end date. You (coordinator) always have access.","L’onglet Avis n’apparaît pour les étudiants et enseignants qu’entre ces dates. Laissez « Au » vide pour ne pas fixer de fin. Vous (coordinateur) y avez toujours accès.")}</p>
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
+      <label class="small">${t("From","Du")} <input id="fwFrom" type="datetime-local" class="sm" value="${esc(toLocal(setg&&setg.feedback_open_from))}"></label>
+      <label class="small">${t("Until","Au")} <input id="fwUntil" type="datetime-local" class="sm" value="${esc(toLocal(setg&&setg.feedback_open_until))}"></label>
+      <button class="sm" id="fwSave">${t("Save","Enregistrer")}</button>
+      <button class="sm ghost" id="fwClear">${t("Close now","Fermer maintenant")}</button>
+      <span class="small ${open?'ok':'muted'}">${open?t("Open now","Ouvert"):t("Closed","Fermé")}</span>
+    </div><div id="fwMsg"></div></div>`);
+  v.appendChild(card);
+  card.querySelector("#fwSave").onclick=async()=>{
+    const f=$("#fwFrom").value, u=$("#fwUntil").value;
+    if(!f){ $("#fwMsg").innerHTML=`<div class="err">${t("Set a “From” date.","Indiquez une date « Du ».")}</div>`; return; }
+    const from=new Date(f).toISOString(), until=u?new Date(u).toISOString():null;
+    const { error }=await sb.from("settings").update({ feedback_open_from:from, feedback_open_until:until }).eq("id",1);
+    if(error){ $("#fwMsg").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    FB_WIN={from,until}; viewFeedback(v);
+  };
+  card.querySelector("#fwClear").onclick=async()=>{
+    const { error }=await sb.from("settings").update({ feedback_open_from:null, feedback_open_until:null }).eq("id",1);
+    if(error){ $("#fwMsg").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+    FB_WIN={from:null,until:null}; viewFeedback(v);
+  };
+}
+async function renderFeedbackResults(v){
+  const { data:rows, error }=await sb.from("feedback").select("*").order("created_at",{ascending:false});
+  const card=el(`<div class="card"><h2>${t("Feedback results","Résultats des avis")}</h2><div id="fbRes"></div></div>`);
+  v.appendChild(card);
+  const host=card.querySelector("#fbRes");
+  if(error){ host.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
+  if(!rows||!rows.length){ host.innerHTML=`<div class="empty">${t("No responses yet.","Aucune réponse pour l’instant.")}</div>`; return; }
+  ["student","teacher","coordinator"].forEach(role=>{
+    const rr=rows.filter(r=>r.role===role); if(!rr.length) return;
+    host.appendChild(el(`<h3 style="margin:12px 0 4px">${esc(roleLabel(role))} (${rr.length})</h3>`));
+    (FEEDBACK_Q[role]||[]).forEach(it=>{
+      const lab=t(it.q[0],it.q[1]);
+      if(it.type==="rate"){
+        const vals=rr.map(r=>Number(r.answers&&r.answers[it.k])).filter(n=>!isNaN(n));
+        const avg=vals.length?(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(1):"—";
+        host.appendChild(el(`<div class="small" style="margin:2px 0"><strong>${esc(avg)}</strong>/5 · ${esc(lab)} <span class="muted">(${vals.length})</span></div>`));
+      } else if(it.type==="choice"){
+        const tally={}; rr.forEach(r=>{ const x=r.answers&&r.answers[it.k]; if(x) tally[x]=(tally[x]||0)+1; });
+        const parts=it.opts.filter(o=>tally[o[0]]).map(o=>`${esc(t(o[1],o[2]))}: ${tally[o[0]]}`).join(" · ")||"—";
+        host.appendChild(el(`<div class="small" style="margin:2px 0">${esc(lab)} — ${esc(parts)}</div>`));
+      } else {
+        const texts=rr.map(r=>r.answers&&r.answers[it.k]).filter(Boolean);
+        if(texts.length) host.appendChild(el(`<details style="margin:3px 0"><summary class="small">${esc(lab)} (${texts.length})</summary>${texts.map(x=>`<div class="muted small" style="margin:3px 0 3px 10px">• ${esc(x)}</div>`).join("")}</details>`));
+      }
+    });
+  });
 }
 
 /* ====================== PROFESSORS ==================== */
