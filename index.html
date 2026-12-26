@@ -1927,6 +1927,9 @@ async function importModules(file, v, staff){
   if(ci.name<0 || ci.semester<0){ box.innerHTML=`<div class="err">${t("The file needs at least 'name' and 'semester' columns — use the template.","Le fichier doit comporter au moins les colonnes « name » et « semester » — utilisez le modèle.")}</div>`; return; }
   const byEmail={}; (staff||[]).forEach(p=>{ if(p.email) byEmail[p.email.trim().toLowerCase()]=p.id; });
   const validSem=new Set(["S1","S2","S3","S4"]);
+  const { data:existMods }=await sb.from("modules").select("code");
+  const existingCodes=new Set((existMods||[]).map(m=>(m.code||"").trim().toLowerCase()).filter(Boolean));
+  const seen=new Set();
   const out=[], skip=[], note=[];
   for(let i=1;i<rows.length;i++){
     const r=rows[i];
@@ -1941,6 +1944,10 @@ async function importModules(file, v, staff){
     let teacher_id=null;
     if(email){ if(byEmail[email]) teacher_id=byEmail[email]; else note.push(`${t("line","ligne")} ${i+1}: ${t("no account for","aucun compte pour")} ${email} — ${t("created, link it later","créé, à lier plus tard")}`); }
     const small_group=/^(yes|true|1|oui|y|o)$/i.test((ci.seminar>=0?(r[ci.seminar]||""):"").trim());
+    if(code){ const lc=code.toLowerCase();
+      if(existingCodes.has(lc)){ skip.push(`${t("line","ligne")} ${i+1}: ${t("code already in use","code déjà utilisé")} "${code}"`); continue; }
+      if(seen.has(lc)){ skip.push(`${t("line","ligne")} ${i+1}: ${t("duplicate code in file","code en double dans le fichier")} "${code}"`); continue; }
+      seen.add(lc); }
     out.push({name, code, semester:sem, teacher_name:instr, teacher_id, small_group});
   }
   if(!out.length){ box.innerHTML=`<div class="err">${t("No valid rows found.","Aucune ligne valide.")}${skip.length?"<br><span class='muted small'>"+skip.map(esc).join("<br>")+"</span>":""}</div>`; return; }
