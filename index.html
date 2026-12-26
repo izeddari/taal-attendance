@@ -2001,12 +2001,20 @@ async function viewStaff(v){
   if(error) return v.innerHTML=`<div class="card err">${esc(error.message)}</div>`;
   v.appendChild(el(`<div class="card">
     <h2>${t("Professors","Professeurs")}</h2>
-    <p class="muted small">${t("New accounts now start as pending students. To add a professor, create their account (or have them sign up), then promote it below by email.","Les nouveaux comptes démarrent comme étudiants en attente. Pour ajouter un professeur, créez son compte (ou faites-le s’inscrire), puis promouvez-le ci-dessous par e-mail.")}</p>
+    <p class="muted small">${t("Two ways to add a professor: create their account here with a temporary password (they appear right away and sign in later), or — if they have already signed in themselves — promote their account by email below.","Deux façons d’ajouter un enseignant : créez son compte ici avec un mot de passe temporaire (il apparaît aussitôt et se connecte plus tard), ou — s’il s’est déjà connecté lui-même — promouvez son compte par e-mail ci-dessous.")}</p>
     <div class="row" style="margin:8px 0 12px">
       <input id="promEmail" type="email" placeholder="${t("account email","e-mail du compte")}" style="flex:2;min-width:160px">
       <select id="promRole" class="sm"><option value="teacher">${t("teacher","enseignant")}</option><option value="coordinator">${t("coordinator","coordinateur")}</option></select>
       <button class="sm" id="promGo">${t("Promote to staff","Promouvoir")}</button>
     </div><div id="promErr"></div>
+    <div class="row" style="margin:2px 0"><strong class="small">${t("Create a professor account","Créer un compte enseignant")}</strong></div>
+    <div class="row" style="margin:4px 0 12px;gap:6px;flex-wrap:wrap">
+      <input id="npName" placeholder="${t("full name","nom complet")}" style="flex:1;min-width:120px">
+      <input id="npEmail" type="email" placeholder="${t("email","e-mail")}" style="flex:1;min-width:140px">
+      <input id="npPw" placeholder="${t("temp password (blank = auto)","mot de passe temp. (vide = auto)")}" style="flex:1;min-width:120px">
+      <select id="npRole" class="sm"><option value="teacher">${t("teacher","enseignant")}</option><option value="coordinator">${t("coordinator","coordinateur")}</option></select>
+      <button class="sm" id="npGo">${t("Create","Créer")}</button>
+    </div><div id="npMsg"></div>
     <table><thead><tr><th>${t("Name","Nom")}</th><th>${t("Email","E-mail")}</th><th>${t("Role","Rôle")}</th><th>${t("Status","Statut")}</th><th></th></tr></thead><tbody id="pBody"></tbody></table>
   </div>`));
   $("#promGo").onclick=async()=>{
@@ -2015,6 +2023,16 @@ async function viewStaff(v){
     const { data:rows, error }=await sb.from("profiles").update({role:r, status:"active"}).ilike("email",email).select();
     if(error){ eb.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     if(!rows||!rows.length){ eb.innerHTML=`<div class="err">${t("No account with that email has signed in yet.","Aucun compte avec cet e-mail ne s’est encore connecté.")}</div>`; return; }
+    viewStaff(v);
+  };
+  $("#npGo").onclick=async()=>{
+    const name=$("#npName").value.trim(), email=$("#npEmail").value.trim().toLowerCase(), pw=$("#npPw").value, role=$("#npRole").value, mb=$("#npMsg");
+    if(!email){ mb.innerHTML=`<div class="err">${t("Enter an email.","Saisissez un e-mail.")}</div>`; return; }
+    mb.innerHTML=`<div class="muted small">${t("Creating…","Création…")}</div>`;
+    const { data, error }=await sb.functions.invoke("create-staff",{ body:{ email, full_name:name, role, password: pw||null } });
+    if(error || (data && data.ok===false)){ mb.innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||t("Could not create the account.","Impossible de créer le compte."))}</div>`; return; }
+    const shown=(data&&data.password)||pw;
+    alert(t("Account created for "+email+".\n\nTemporary password: "+shown+"\n\nShare it with them. They can change it after signing in (Change password, top bar).",(LANG==="fr"?("Compte créé pour "+email+".\n\nMot de passe temporaire : "+shown+"\n\nCommuniquez-le-lui. Il pourra le changer après connexion (Changer le mot de passe, barre du haut)."):null)));
     viewStaff(v);
   };
   const b=$("#pBody");
