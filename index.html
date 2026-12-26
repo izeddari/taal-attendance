@@ -2030,7 +2030,9 @@ async function viewStaff(v){
     if(!email){ mb.innerHTML=`<div class="err">${t("Enter an email.","Saisissez un e-mail.")}</div>`; return; }
     mb.innerHTML=`<div class="muted small">${t("Creating…","Création…")}</div>`;
     const { data, error }=await sb.functions.invoke("create-staff",{ body:{ email, full_name:name, role, password: pw||null } });
-    if(error || (data && data.ok===false)){ mb.innerHTML=`<div class="err">${esc((data&&data.error)||(error&&error.message)||t("Could not create the account.","Impossible de créer le compte."))}</div>`; return; }
+    let emsg=null;
+    if(error){ emsg=error.message; try{ if(error.context && error.context.json){ const bd=await error.context.json(); if(bd && bd.error) emsg=bd.error; } }catch(_){} }
+    if(emsg || (data && data.ok===false)){ mb.innerHTML=`<div class="err">${esc((data&&data.error)||emsg||t("Could not create the account.","Impossible de créer le compte."))}</div>`; return; }
     const shown=(data&&data.password)||pw;
     alert(t("Account created for "+email+".\n\nTemporary password: "+shown+"\n\nShare it with them. They can change it after signing in (Change password, top bar).",(LANG==="fr"?("Compte créé pour "+email+".\n\nMot de passe temporaire : "+shown+"\n\nCommuniquez-le-lui. Il pourra le changer après connexion (Changer le mot de passe, barre du haut)."):null)));
     viewStaff(v);
