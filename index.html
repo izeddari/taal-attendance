@@ -2066,7 +2066,7 @@ const FEEDBACK_Q = {
     {k:"better2",  type:"text",  q:["What has worked better than expected?","Qu\u2019est-ce qui a mieux fonctionn\u00e9 que pr\u00e9vu ?"]},
   ],
 };
-function feedbackRole(){ return ME.role==="coordinator"?"coordinator":(ME.role==="teacher"?"teacher":"student"); }
+function feedbackRole(){ return effCoord() ? "coordinator" : "teacher"; }
 function roleLabel(role){ return t(role==="student"?"Student":role==="teacher"?"Professor":"Coordinator", role==="student"?"\u00c9tudiant":role==="teacher"?"Professeur":"Coordinateur"); }
 function renderFeedbackForm(host, role){
   const qs=FEEDBACK_Q[role]||[];
