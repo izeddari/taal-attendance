@@ -2086,6 +2086,7 @@ async function viewFeedback(v){
   renderFeedbackForm(v, role);
 }
 async function renderFeedbackWindowCtrl(v){
+  const toLocal=(x)=> x ? new Date(new Date(x).getTime()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16) : "";
   const { data:setg }=await sb.from("settings").select("feedback_open_from,feedback_open_until").eq("id",1).single();
   const now=Date.now();
   const open = setg && setg.feedback_open_from && now>=new Date(setg.feedback_open_from).getTime() && (!setg.feedback_open_until || now<=new Date(setg.feedback_open_until).getTime());
