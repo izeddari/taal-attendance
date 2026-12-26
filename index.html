@@ -1611,6 +1611,8 @@ async function viewLookup(v){
 /* ====================== STUDENTS ====================== */
 async function viewStudents(v){
   const { data:students } = await sb.from("students").select("*").eq("academic_year",AY).order("year_group").order("full_name");
+  const { data:allYrsRows } = await sb.from("students").select("academic_year");
+  const otherYears=[...new Set((allYrsRows||[]).map(r=>r.academic_year).filter(y=>y&&y!==AY))].sort().reverse();
   const urlMap = await signedPhotoMap(students);
   v.innerHTML="";
   v.appendChild(el(`<div class="card">
@@ -1629,6 +1631,13 @@ async function viewStudents(v){
       <input id="sFile" type="file" accept=".csv,text/csv" style="display:none">
       <span class="muted small">${t("Columns: full_name, student_code, year_group, email","Colonnes : full_name, student_code, year_group, email")}</span>
     </div>
+    <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap;align-items:center">
+      <span class="muted small">${t("Carry students forward from","Reporter les étudiants depuis")}</span>
+      <select id="cfSrc" style="width:auto">${otherYears.map(y=>`<option>${esc(y)}</option>`).join("")}</select>
+      <button class="sm ghost" id="cfBtn" ${otherYears.length?"":"disabled"}>${t("Carry forward to ","Reporter vers ")+esc(AY)}</button>
+      <span class="muted small">${t("(last year's Year 1 → this year's Year 2; Year 2 graduates)","(Year 1 de l’an dernier → Year 2 cette année ; Year 2 diplômés)")}</span>
+    </div>
+    <div id="cfMsg"></div>
     <div id="sErr"></div>
     <table style="margin-top:14px"><thead><tr><th>${t("Name","Nom")}</th><th>${t("Code","Code")}</th><th>${t("Year","Année")}</th><th>${t("Email","E-mail")}</th><th></th></tr></thead><tbody id="sBody"></tbody></table>
   </div>`));
@@ -1646,6 +1655,26 @@ async function viewStudents(v){
   $("#sTmpl").onclick=()=>dl("students_template.csv","full_name,student_code,year_group,email\nSara El Amrani,2024001,Year 1,sara@example.com\nImane Tazi,2023015,Year 2,imane@example.com\nKarim Idrissi,2022008,Année de réserve,karim@example.com\n");
   $("#sImport").onclick=()=>$("#sFile").click();
   $("#sFile").onchange=e=>{ if(e.target.files && e.target.files[0]) importStudents(e.target.files[0], v); e.target.value=""; };
+  const cfBtn=$("#cfBtn"); if(cfBtn) cfBtn.onclick=async()=>{
+    const src=$("#cfSrc").value; if(!src||src===AY) return;
+    const box=$("#cfMsg"); box.innerHTML=`<div class="muted small">${t("Checking…","Vérification…")}</div>`;
+    const { data:srcStu, error:e1 }=await sb.from("students").select("full_name,student_code,email,year_group").eq("academic_year",src);
+    if(e1){ box.innerHTML=`<div class="err">${esc(e1.message)}</div>`; return; }
+    const { data:tgt }=await sb.from("students").select("student_code").eq("academic_year",AY);
+    const haveCodes=new Set((tgt||[]).map(s=>(s.student_code||"").trim().toLowerCase()).filter(Boolean));
+    const out=[]; let graduated=0, dup=0;
+    (srcStu||[]).forEach(s=>{
+      if(s.year_group!=="Year 1"){ if(s.year_group==="Year 2") graduated++; return; }
+      const code=(s.student_code||"").trim();
+      if(code && haveCodes.has(code.toLowerCase())){ dup++; return; }
+      out.push({full_name:s.full_name, student_code:s.student_code||null, email:s.email||null, year_group:"Year 2", academic_year:AY});
+    });
+    if(!out.length){ box.innerHTML=`<div class="err">${t("Nothing to carry forward.","Rien à reporter.")}${dup?" ("+dup+" "+t("already present","déjà présents")+")":""}</div>`; return; }
+    if(!confirm(t("Add "+out.length+" student(s) to "+AY+" as Year 2, from "+src+"’s Year 1?"+(dup?" "+dup+" already present will be skipped.":"")+(graduated?" "+graduated+" Year-2 students have graduated and are not carried.":""),(LANG==="fr"?("Ajouter "+out.length+" étudiant(s) à "+AY+" en Year 2, depuis le Year 1 de "+src+" ?"+(dup?" "+dup+" déjà présents seront ignorés.":"")+(graduated?" "+graduated+" étudiants de Year 2 diplômés, non reportés.":"")):null)))){ box.innerHTML=""; return; }
+    const { error:e2 }=await sb.from("students").insert(out);
+    if(e2){ box.innerHTML=`<div class="err">${esc(e2.message)}</div>`; return; }
+    viewStudents(v);
+  };
 }
 
 function parseCSV(text){
@@ -1890,7 +1919,7 @@ async function viewModules(v){
 
   /* ---- Repeaters / extra enrollments (per module) ---- */
   const { data:allStudents } = await sb.from("students").select("id,full_name,student_code,year_group").eq("academic_year",AY).order("full_name");
-  v.appendChild(el(`<div class="card"><h2>${t("Module enrollment","Inscriptions au module")}</h2>
+  v.appendChild(el(`<div class="card"><h2>${t("Module re-enrollment","Réinscription au module")}</h2>
     <p class="muted small" style="margin:0 0 10px">${t("Pick a module, then add students to it. For a normal module this adds a repeater from another year. For a seminar module this is how you assign its own group of students.","Choisissez un module, puis ajoutez-y des étudiants. Pour un module normal, cela ajoute un redoublant d’une autre année. Pour un module de séminaire, c’est ainsi que vous affectez son propre groupe d’étudiants.")}</p>
     <div class="row"><select id="rpMod" style="flex:2;min-width:200px">${(modules||[]).map(m=>`<option value="${m.id}">${esc((m.code?m.code+" · ":"")+m.name)} [${esc(m.semester)}]</option>`).join("")}</select></div>
     <div id="rpBody" style="margin-top:10px"></div></div>`));
@@ -1905,7 +1934,13 @@ async function viewModules(v){
     const current=[...enrolledIds].map(id=>byId[id]).filter(Boolean);
     const candidates=(allStudents||[]).filter(s=>(m.small_group || s.year_group!==cohort) && !enrolledIds.has(s.id));
     box.innerHTML="";
-    box.appendChild(el(`<div class="row"><select id="rpAdd" style="flex:2;min-width:200px">${candidates.length?candidates.map(s=>`<option value="${s.id}">${esc(titleCase(s.full_name))}${s.student_code?" ("+esc(s.student_code)+")":""} · ${esc(s.year_group)}</option>`).join(""):`<option value="">${m.small_group?t("— all students already added —","— tous les étudiants déjà ajoutés —"):t("— no other-year students —","— aucun étudiant d’une autre année —")}</option>`}</select><button class="sm" id="rpAddBtn" ${candidates.length?"":"disabled"}>${t("Add to module","Ajouter au module")}</button></div><div id="rpErr"></div>`));
+    const GORDER=["Year 1","Year 2","Année de réserve"];
+    const grp={}; candidates.forEach(s=>{ (grp[s.year_group] ||= []).push(s); });
+    const gkeys=[...GORDER.filter(g=>grp[g]), ...Object.keys(grp).filter(g=>!GORDER.includes(g))];
+    const optsHtml = candidates.length
+      ? gkeys.map(g=>`<optgroup label="${esc(g)}">`+grp[g].sort((a,b)=>(a.full_name||"").localeCompare(b.full_name||"")).map(s=>`<option value="${s.id}">${esc(titleCase(s.full_name))}${s.student_code?" ("+esc(s.student_code)+")":""}</option>`).join("")+`</optgroup>`).join("")
+      : `<option value="">${m.small_group?t("— all students already added —","— tous les étudiants déjà ajoutés —"):t("— no other-year students —","— aucun étudiant d’une autre année —")}</option>`;
+    box.appendChild(el(`<div class="row"><select id="rpAdd" style="flex:2;min-width:200px">${optsHtml}</select><button class="sm" id="rpAddBtn" ${candidates.length?"":"disabled"}>${t("Add to module","Ajouter au module")}</button></div><div id="rpErr"></div>`));
     $("#rpAddBtn").onclick=async()=>{ const sidv=$("#rpAdd").value; if(!sidv)return;
       const { error }=await sb.from("enrollments").insert({module_id:mid, student_id:sidv, academic_year:AY});
       if(error){ $("#rpErr").innerHTML=`<div class="err">${esc(error.message)}</div>`; return; } renderRepeaters(); };
