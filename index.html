@@ -2350,7 +2350,7 @@ function ttGridCard(v, allSlots, modById, opts){
   const yrs=[["Year 1",t("Year 1","Année 1")],["Year 2",t("Year 2","Année 2")]], tms=[["Fall",t("Fall","Automne")],["Spring",t("Spring","Printemps")]];
   const yearCtrl=opts.lockYear?`<span class="muted small" style="font-weight:600">${esc(opts.lockYear==="Year 1"?t("Year 1","Année 1"):opts.lockYear==="Year 2"?t("Year 2","Année 2"):opts.lockYear)}</span>`:`<span class="ttseg" id="ttYear">${yrs.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join("")}</span>`;
   const card=el(`<div class="card"><h2 style="margin-bottom:8px">${t("Weekly timetable","Emploi du temps hebdomadaire")} \u2014 ${esc(AY)}</h2>
-    <div class="row" style="gap:12px;align-items:center;margin-bottom:10px">${yearCtrl}<span class="ttseg" id="ttTerm">${tms.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join("")}</span></div>
+    <div class="row" style="gap:12px;align-items:center;margin-bottom:10px">${yearCtrl}<span class="ttseg" id="ttTerm">${tms.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join("")}</span><button class="sm ghost" id="ttCsv" style="margin-left:auto">\u2193 CSV</button><button class="sm ghost" id="ttPrint">\u{1F5A8} ${t("Print / PDF","Imprimer / PDF")}</button></div>
     <div id="ttCanvas"></div>
     ${opts.myId?`<p class="muted small" style="margin:8px 0 0">${t("Your own classes are outlined.","Vos propres cours sont encadrés.")}</p>`:""}</div>`);
   v.appendChild(card);
@@ -2360,6 +2360,23 @@ function ttGridCard(v, allSlots, modById, opts){
   const render=()=>{ canvas.innerHTML=""; canvas.appendChild(ttGridNode(filt(), modById, opts.myId)); };
   if(!opts.lockYear){ card.querySelectorAll("#ttYear button").forEach(b=>b.onclick=()=>{ curYear=b.dataset.k; paint("ttYear",curYear); render(); }); paint("ttYear",curYear); }
   card.querySelectorAll("#ttTerm button").forEach(b=>b.onclick=()=>{ curTerm=b.dataset.k; paint("ttTerm",curTerm); render(); }); paint("ttTerm",curTerm);
+  card.querySelector("#ttPrint").onclick=()=>{
+    const css=(document.getElementById("ttcss")||{}).textContent||"";
+    const yl=curYear==="Year 1"?t("Year 1","Année 1"):curYear==="Year 2"?t("Year 2","Année 2"):curYear;
+    const tl=curTerm==="Fall"?t("Fall","Automne"):t("Spring","Printemps");
+    const head=`${t("Weekly timetable","Emploi du temps hebdomadaire")} \u2014 ${esc(AY)} \u00b7 ${esc(yl)} \u00b7 ${esc(tl)}`;
+    const w=window.open("","_blank");
+    if(!w){ alert(t("Pop-up blocked — allow pop-ups to print.","Fenêtre bloquée — autorisez les pop-ups pour imprimer.")); return; }
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${head}</title><style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;margin:18px;color:#111}h1{font-size:16px;margin:0 0 12px}.ttagenda{display:none!important}.ttgrid{display:grid!important}@page{size:landscape;margin:12mm}${css}</style></head><body><h1>${head}</h1>${canvas.innerHTML}</body></html>`);
+    w.document.close(); w.focus(); setTimeout(()=>{ try{ w.print(); }catch(e){} }, 350);
+  };
+  card.querySelector("#ttCsv").onclick=()=>{
+    const rows=filt().slice().sort((a,b)=>{ const oa=WD_ORDER.indexOf(a.weekday),ob=WD_ORDER.indexOf(b.weekday); if(oa!==ob)return oa-ob; return (a.start_time||"").localeCompare(b.start_time||""); });
+    const header=[t("Day","Jour"),t("Start","Début"),t("End","Fin"),t("Code","Code"),t("Module","Module"),t("Professor","Enseignant"),t("Room","Salle")];
+    const out=[header.map(q).join(",")];
+    rows.forEach(s=>{ const m=modById[s.module_id]||{}; out.push([wdName(s.weekday),(s.start_time||"").slice(0,5),(s.end_time||"").slice(0,5),m.code||"",m.name||"",m.teacher_name||"",s.room||""].map(q).join(",")); });
+    dl(`timetable_${AY}_${curYear.replace(/\s/g,"")}_${curTerm}.csv`, "\uFEFF"+out.join("\n"));
+  };
   render();
 }
 async function viewStudentTimetable(v){
