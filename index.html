@@ -2351,16 +2351,21 @@ async function viewTimetable(v){
   const modOptsBlank=`<option value="">${t("— module —","— module —")}</option>`+modOpts;
   v.appendChild(el(`<div class="card"><h2>${t("Bulk add","Ajout en lot")}</h2>
     <p class="muted small" style="margin:0 0 8px">${t("Add several weekly slots: pick module, day and times on each row, then Add all.","Ajoutez plusieurs créneaux : choisissez le module, le jour et les horaires sur chaque ligne, puis Tout ajouter.")}</p>
-    <table><thead><tr><th>${t("Module","Module")}</th><th>${t("Day","Jour")}</th><th>${t("Start","Début")}</th><th>${t("End","Fin")}</th><th></th></tr></thead><tbody id="bkBody"></tbody></table>
+    <table><thead><tr><th>${t("Sem","Sem")}</th><th>${t("Module","Module")}</th><th>${t("Day","Jour")}</th><th>${t("Start","Début")}</th><th>${t("End","Fin")}</th><th></th></tr></thead><tbody id="bkBody"></tbody></table>
     <div class="row" style="margin-top:8px;gap:8px"><button class="sm ghost" id="bkAddRow">+ ${t("Add row","Ajouter une ligne")}</button><button class="sm" id="bkSave">${t("Add all","Tout ajouter")}</button></div>
     <div id="bkErr"></div></div>`));
   const bkBody=$("#bkBody");
+  const bkModBlank=`<option value="">${t("— module —","— module —")}</option>`;
   const addRow=()=>{ const tr=el(`<tr>
-    <td><select class="sm bkMod" style="min-width:150px">${modOptsBlank}</select></td>
+    <td><select class="sm bkSem" style="min-width:76px"><option value="">${t("— sem —","— sem —")}</option>${ttSems.map(s=>`<option value="${s}">${s}</option>`).join("")}</select></td>
+    <td><select class="sm bkMod" style="min-width:150px">${bkModBlank}</select></td>
     <td><select class="sm bkWd">${wdOptions(1)}</select></td>
-    <td><input type="time" class="sm bkSt" style="width:108px"></td>
-    <td><input type="time" class="sm bkEn" style="width:108px"></td>
+    <td><input type="time" class="sm bkSt" style="width:100px"></td>
+    <td><input type="time" class="sm bkEn" style="width:100px"></td>
     <td><button class="sm danger bkDel" title="${t("Remove","Retirer")}">\u2715</button></td></tr>`);
+    const semSel=tr.querySelector(".bkSem"), modSel=tr.querySelector(".bkMod");
+    semSel.onchange=()=>{ const list=(modules||[]).filter(m=>m.semester===semSel.value);
+      modSel.innerHTML=bkModBlank+list.map(m=>`<option value="${m.id}">${esc((m.code?m.code+" · ":"")+m.name)}</option>`).join(""); };
     tr.querySelector(".bkDel").onclick=()=>tr.remove();
     bkBody.appendChild(tr); };
   addRow(); addRow(); addRow();
