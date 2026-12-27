@@ -2325,14 +2325,19 @@ async function viewTimetable(v){
 
   /* ---- add a single slot ---- */
   const modOpts=(modules||[]).map(m=>`<option value="${m.id}">${esc((m.code?m.code+" · ":"")+m.name)} [${esc(m.semester)}]</option>`).join("");
+  const ttSems=["S1","S2","S3","S4"].filter(s=>(modules||[]).some(m=>m.semester===s));
   v.appendChild(el(`<div class="card"><h2>${t("Add a slot","Ajouter un créneau")}</h2>
     <div class="row">
-      <select id="ttMod" style="flex:2;min-width:180px">${modOpts}</select>
+      <select id="ttSem" style="flex:1;min-width:84px">${ttSems.map(s=>`<option value="${s}">${s}</option>`).join("")}</select>
+      <select id="ttMod" style="flex:2;min-width:160px"></select>
       <select id="ttWd" style="flex:1;min-width:100px">${wdOptions(1)}</select>
       <input id="ttStart" type="time" class="sm" style="width:110px">
       <input id="ttEnd" type="time" class="sm" style="width:110px">
       <button class="sm" id="ttAdd">${t("Add","Ajouter")}</button>
     </div><div id="ttErr"></div></div>`));
+  const fillTtMod=()=>{ const sem=$("#ttSem").value; const list=(modules||[]).filter(m=>m.semester===sem);
+    $("#ttMod").innerHTML=list.map(m=>`<option value="${m.id}">${esc((m.code?m.code+" · ":"")+m.name)}</option>`).join(""); };
+  $("#ttSem").onchange=fillTtMod; fillTtMod();
   $("#ttAdd").onclick=async()=>{
     const module_id=$("#ttMod").value, weekday=+$("#ttWd").value, st=normTime($("#ttStart").value), en=normTime($("#ttEnd").value), eb=$("#ttErr");
     if(!module_id||st===null||en===null){ eb.innerHTML=`<div class="err">${t("Module, start and end time are required.","Module, heure de début et de fin requis.")}</div>`; return; }
