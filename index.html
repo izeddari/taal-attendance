@@ -2331,7 +2331,7 @@ function ttGridNode(slots, modById, myId){
     byDay[d].forEach(it=>{ const m=modById[it.slot.module_id]||{}, c=ttColor(m.code||m.id||"x"), mine=myId&&m.teacher_id===myId;
       const ht=Math.max(28,(it.e-it.s)*PX), wpct=100/it.lanes, lpct=it.lane*wpct;
       const room=it.slot.room?`<div class="ttrm">\u{1F4CD} ${esc(it.slot.room)}</div>`:"";
-      const ins=m.teacher_name?`<div class="ttins">${esc(m.teacher_name)}</div>`:"";
+      const ins=m.teacher_name?`<div class="ttins">${t("Prof. ","Pr. ")}${esc(m.teacher_name)}</div>`:"";
       body.appendChild(el(`<div class="ttblk${mine?" mine":""}" style="top:${(it.s-top)*PX}px;height:${ht}px;left:${lpct}%;width:calc(${wpct}% - 4px);background:${c.bg};border-color:${c.bd};color:${c.tx}"><div class="ttname">${m.code?`<span class="ttc">${esc(m.code)}</span> `:""}${esc(m.name||m.code||"?")}</div><div class="tttime">${esc((it.slot.start_time||"").slice(0,5))}\u2013${esc((it.slot.end_time||"").slice(0,5))}</div>${ins}${room}</div>`)); });
     grid.appendChild(col);
   });
@@ -2339,7 +2339,7 @@ function ttGridNode(slots, modById, myId){
   const ag=el(`<div class="ttagenda"></div>`);
   DAYS.forEach(d=>{ if(!byDay[d].length)return; ag.appendChild(el(`<div class="ttagday">${esc(wdName(d))}</div>`));
     byDay[d].slice().sort((a,b)=>a.s-b.s).forEach(it=>{ const m=modById[it.slot.module_id]||{}, c=ttColor(m.code||m.id||"x"), mine=myId&&m.teacher_id===myId;
-      ag.appendChild(el(`<div class="ttagrow${mine?" mine":""}" style="border-left:4px solid ${c.bd}"><span class="tttime">${esc((it.slot.start_time||"").slice(0,5))}\u2013${esc((it.slot.end_time||"").slice(0,5))}</span><b>${esc(m.code||"")}</b> ${esc(m.name||"")}${it.slot.room?` \u00b7 \u{1F4CD} ${esc(it.slot.room)}`:""}${m.teacher_name?`<span class="muted small"> \u00b7 ${esc(m.teacher_name)}</span>`:""}</div>`)); });
+      ag.appendChild(el(`<div class="ttagrow${mine?" mine":""}" style="border-left:4px solid ${c.bd}"><span class="tttime">${esc((it.slot.start_time||"").slice(0,5))}\u2013${esc((it.slot.end_time||"").slice(0,5))}</span><b>${esc(m.code||"")}</b> ${esc(m.name||"")}${it.slot.room?` \u00b7 \u{1F4CD} ${esc(it.slot.room)}`:""}${m.teacher_name?`<span class="muted small"> \u00b7 ${t("Prof. ","Pr. ")}${esc(m.teacher_name)}</span>`:""}</div>`)); });
   });
   wrap.appendChild(ag);
   return wrap;
