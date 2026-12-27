@@ -446,7 +446,7 @@ async function renderStudentApp(){
   $("#out").onclick=logout;
   $("#chpw").onclick=changePassword;
   wireNotif();
-  let tabs=[["attendance",t("My attendance","Mes présences")],["calendar",t("Calendar","Calendrier")],["messages",t("Messages","Messages")],["feedback",t("Feedback","Avis")],["profile",t("My profile","Mon profil")]];
+  let tabs=[["attendance",t("My attendance","Mes présences")],["timetable",t("Timetable","Emploi du temps")],["calendar",t("Calendar","Calendrier")],["messages",t("Messages","Messages")],["feedback",t("Feedback","Avis")],["profile",t("My profile","Mon profil")]];
   if(!feedbackWindowOpen()) tabs=tabs.filter(x=>x[0]!=="feedback");
   const tbar=$("#stabs");
   tabs.forEach(([k,label])=>{ const b=el(`<button data-k="${k}">${label}</button>`); b.onclick=()=>goStudent(k,b); tbar.appendChild(b); });
@@ -457,7 +457,7 @@ function goStudent(key, btn){
   document.querySelectorAll("#stabs button").forEach(b=>b.classList.remove("active"));
   (btn||document.querySelector(`#stabs [data-k="${key}"]`)).classList.add("active");
   const v=$("#sview"); v.innerHTML=`<div class="empty">${t("Loading…","Chargement…")}</div>`;
-  ({ attendance:viewStudentAttendance, calendar:viewStudentCalendar, messages:viewStudentMessages, feedback:viewStudentFeedback, profile:viewStudentProfile }[key])(v);
+  ({ attendance:viewStudentAttendance, timetable:viewStudentTimetable, calendar:viewStudentCalendar, messages:viewStudentMessages, feedback:viewStudentFeedback, profile:viewStudentProfile }[key])(v);
 }
 function chatBubbles(rows, mineRole){
   if(!rows.length) return `<div class="empty">${t("No messages yet. Say hello.","Aucun message. Lancez la conversation.")}</div>`;
@@ -2280,6 +2280,97 @@ async function makeupConflict(ds, st, en){
   if(data && data.length){ const r=data[0]; return {name:r.module_name, from:r.from_time, to:r.to_time}; }
   return null;
 }
+/* ===== visual weekly timetable (shared renderer) ===== */
+function ensureTTCss(){ if(document.getElementById("ttcss"))return; const st=document.createElement("style"); st.id="ttcss";
+  st.textContent=`
+  .ttseg{display:inline-flex;border:1px solid var(--line,#e5e7eb);border-radius:8px;overflow:hidden}
+  .ttseg button{border:none;background:var(--card2,#f3f4f6);color:var(--fg,#111);padding:5px 12px;font-size:12.5px;border-radius:0;cursor:pointer;margin:0}
+  .ttseg button+button{border-left:1px solid var(--line,#e5e7eb)}
+  .ttseg button.active{background:var(--brand,#12306b);color:#fff}
+  .ttgrid{display:grid;grid-template-columns:46px repeat(5,1fr);gap:6px;align-items:start}
+  .tthead{font-weight:600;font-size:12px;text-align:center;padding:4px 0;color:var(--muted)}
+  .ttgut{position:relative}
+  .tthour{position:absolute;left:0;font-size:10px;color:var(--muted);transform:translateY(-6px);font-variant-numeric:tabular-nums}
+  .ttcol{position:relative;border-radius:8px;border:1px solid var(--line,#eef0f3);background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(60*var(--pxmin) - 1px),var(--line,#eef0f3) calc(60*var(--pxmin)))}
+  .ttblk{position:absolute;border:1px solid;border-radius:8px;padding:3px 6px;overflow:hidden;box-sizing:border-box}
+  .ttblk .ttcode{font-weight:700;font-size:11.5px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ttblk .tttime{font-size:10px;opacity:.85}
+  .ttblk .ttrm{font-size:10px;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ttblk.mine{box-shadow:0 0 0 2px var(--brand,#12306b) inset}
+  .ttagenda{display:none}
+  .ttagday{font-weight:700;margin:12px 0 4px;color:var(--brand,#12306b)}
+  .ttagrow{padding:6px 10px;margin:4px 0;background:var(--card2,#f7f8fa);border-radius:8px;font-size:13px}
+  .ttagrow .tttime{display:inline-block;min-width:92px;font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
+  .ttagrow.mine{outline:2px solid var(--brand,#12306b)}
+  @media(max-width:640px){ .ttgrid{display:none} .ttagenda{display:block} }
+  `; document.head.appendChild(st); }
+function ttColor(key){ let h=0; const s=String(key); for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))>>>0; const hue=h%360; return {bg:`hsl(${hue} 72% 93%)`, bd:`hsl(${hue} 55% 60%)`, tx:`hsl(${hue} 50% 30%)`}; }
+function ttDefaultTerm(){ const m=new Date().getMonth(); return (m>=8||m<=1)?"Fall":"Spring"; }
+function ttLanePack(items){ items.sort((a,b)=>a.s-b.s||a.e-b.e); let cl=[], end=-1;
+  const flush=()=>{ if(!cl.length)return; const lanes=[]; cl.forEach(it=>{ let p=false; for(let i=0;i<lanes.length;i++){ if(lanes[i]<=it.s){ it.lane=i; lanes[i]=it.e; p=true; break; } } if(!p){ it.lane=lanes.length; lanes.push(it.e); } }); cl.forEach(it=>it.lanes=lanes.length); cl=[]; end=-1; };
+  items.forEach(it=>{ if(cl.length && it.s>=end) flush(); cl.push(it); end=Math.max(end,it.e); }); flush(); }
+function ttGridNode(slots, modById, myId){
+  const wrap=el(`<div class="ttwrap"></div>`);
+  if(!slots.length){ wrap.appendChild(el(`<div class="empty">${t("No classes for this selection.","Aucun cours pour cette sélection.")}</div>`)); return wrap; }
+  const DAYS=[1,2,3,4,5], toMin=s=>{ const p=(s||"").slice(0,5).split(":"); return (+p[0])*60+(+(p[1]||0)); };
+  let lo=1e9, hi=-1e9; slots.forEach(s=>{ lo=Math.min(lo,toMin(s.start_time)); hi=Math.max(hi,toMin(s.end_time)); });
+  const top=Math.floor(lo/60)*60, bot=Math.ceil(hi/60)*60, total=Math.max(60,bot-top), PX=0.82, H=total*PX;
+  const byDay={}; DAYS.forEach(d=>byDay[d]=[]);
+  slots.forEach(s=>{ if(byDay[s.weekday]) byDay[s.weekday].push({s:toMin(s.start_time),e:toMin(s.end_time),slot:s}); });
+  DAYS.forEach(d=>ttLanePack(byDay[d]));
+  const grid=el(`<div class="ttgrid"></div>`);
+  const gut=el(`<div><div class="tthead"></div><div class="ttgut" style="height:${H}px"></div></div>`);
+  const gutBody=gut.querySelector(".ttgut");
+  for(let h=top; h<=bot; h+=60){ gutBody.appendChild(el(`<div class="tthour" style="top:${(h-top)*PX}px">${String((h/60)|0).padStart(2,"0")}:00</div>`)); }
+  grid.appendChild(gut);
+  DAYS.forEach(d=>{
+    const col=el(`<div><div class="tthead">${esc(wdName(d))}</div><div class="ttcol" style="height:${H}px;--pxmin:${PX}px"></div></div>`);
+    const body=col.querySelector(".ttcol");
+    byDay[d].forEach(it=>{ const m=modById[it.slot.module_id]||{}, c=ttColor(m.code||m.id||"x"), mine=myId&&m.teacher_id===myId;
+      const ht=Math.max(28,(it.e-it.s)*PX), wpct=100/it.lanes, lpct=it.lane*wpct;
+      const room=it.slot.room?`<div class="ttrm">\u{1F4CD} ${esc(it.slot.room)}</div>`:"";
+      body.appendChild(el(`<div class="ttblk${mine?" mine":""}" style="top:${(it.s-top)*PX}px;height:${ht}px;left:${lpct}%;width:calc(${wpct}% - 4px);background:${c.bg};border-color:${c.bd};color:${c.tx}"><div class="ttcode">${esc(m.code||m.name||"?")}</div><div class="tttime">${esc((it.slot.start_time||"").slice(0,5))}\u2013${esc((it.slot.end_time||"").slice(0,5))}</div>${room}</div>`)); });
+    grid.appendChild(col);
+  });
+  wrap.appendChild(grid);
+  const ag=el(`<div class="ttagenda"></div>`);
+  DAYS.forEach(d=>{ if(!byDay[d].length)return; ag.appendChild(el(`<div class="ttagday">${esc(wdName(d))}</div>`));
+    byDay[d].slice().sort((a,b)=>a.s-b.s).forEach(it=>{ const m=modById[it.slot.module_id]||{}, c=ttColor(m.code||m.id||"x"), mine=myId&&m.teacher_id===myId;
+      ag.appendChild(el(`<div class="ttagrow${mine?" mine":""}" style="border-left:4px solid ${c.bd}"><span class="tttime">${esc((it.slot.start_time||"").slice(0,5))}\u2013${esc((it.slot.end_time||"").slice(0,5))}</span><b>${esc(m.code||"")}</b> ${esc(m.name||"")}${it.slot.room?` \u00b7 \u{1F4CD} ${esc(it.slot.room)}`:""}${m.teacher_name?`<span class="muted small"> \u00b7 ${esc(m.teacher_name)}</span>`:""}</div>`)); });
+  });
+  wrap.appendChild(ag);
+  return wrap;
+}
+function ttGridCard(v, allSlots, modById, opts){
+  ensureTTCss(); opts=opts||{};
+  let curYear=opts.lockYear||"Year 1", curTerm=opts.defaultTerm||ttDefaultTerm();
+  const yrs=[["Year 1",t("Year 1","Année 1")],["Year 2",t("Year 2","Année 2")]], tms=[["Fall",t("Fall","Automne")],["Spring",t("Spring","Printemps")]];
+  const yearCtrl=opts.lockYear?`<span class="muted small" style="font-weight:600">${esc(opts.lockYear==="Year 1"?t("Year 1","Année 1"):opts.lockYear==="Year 2"?t("Year 2","Année 2"):opts.lockYear)}</span>`:`<span class="ttseg" id="ttYear">${yrs.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join("")}</span>`;
+  const card=el(`<div class="card"><h2 style="margin-bottom:8px">${t("Weekly timetable","Emploi du temps hebdomadaire")} \u2014 ${esc(AY)}</h2>
+    <div class="row" style="gap:12px;align-items:center;margin-bottom:10px">${yearCtrl}<span class="ttseg" id="ttTerm">${tms.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join("")}</span></div>
+    <div id="ttCanvas"></div>
+    ${opts.myId?`<p class="muted small" style="margin:8px 0 0">${t("Your own classes are outlined.","Vos propres cours sont encadrés.")}</p>`:""}</div>`);
+  v.appendChild(card);
+  const canvas=card.querySelector("#ttCanvas");
+  const paint=(id,val)=>card.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle("active",b.dataset.k===val));
+  const filt=()=>(allSlots||[]).filter(s=>{ const m=modById[s.module_id]; if(!m)return false; if(SEM_YEAR[m.semester]!==curYear)return false; return termOf(m.semester)===curTerm; });
+  const render=()=>{ canvas.innerHTML=""; canvas.appendChild(ttGridNode(filt(), modById, opts.myId)); };
+  if(!opts.lockYear){ card.querySelectorAll("#ttYear button").forEach(b=>b.onclick=()=>{ curYear=b.dataset.k; paint("ttYear",curYear); render(); }); paint("ttYear",curYear); }
+  card.querySelectorAll("#ttTerm button").forEach(b=>b.onclick=()=>{ curTerm=b.dataset.k; paint("ttTerm",curTerm); render(); }); paint("ttTerm",curTerm);
+  render();
+}
+async function viewStudentTimetable(v){
+  const [{data:modules},{data:slots}]=await Promise.all([
+    sb.from("modules").select("*"),
+    sb.from("timetable_slots").select("*").eq("academic_year",AY)
+  ]);
+  const modById={}; (modules||[]).forEach(m=>modById[m.id]=m);
+  (slots||[]).sort((a,b)=>{ const oa=WD_ORDER.indexOf(a.weekday),ob=WD_ORDER.indexOf(b.weekday); if(oa!==ob)return oa-ob; return (a.start_time||"").localeCompare(b.start_time||""); });
+  v.innerHTML="";
+  const yg=(typeof STU!=="undefined"&&STU&&STU.year_group)||"";
+  const lock=(yg==="Year 1"||yg==="Year 2")?yg:null;
+  ttGridCard(v, slots, modById, { myId:null, lockYear:lock, defaultTerm:ttDefaultTerm() });
+}
 async function viewTimetable(v){
   const isCo=effCoord(), myId=effId();
   const [{data:modules},{data:slots},{data:kds}]=await Promise.all([
@@ -2291,37 +2382,39 @@ async function viewTimetable(v){
   (slots||[]).sort((a,b)=>{ const oa=WD_ORDER.indexOf(a.weekday), ob=WD_ORDER.indexOf(b.weekday); if(oa!==ob)return oa-ob; return (a.start_time||"").localeCompare(b.start_time||""); });
   v.innerHTML="";
 
-  /* ---- weekly grid (everyone; shared room) ---- */
-  const grid=el(`<div class="card"><h2>${t("Weekly timetable","Emploi du temps hebdomadaire")} — ${esc(AY)}</h2>
-    <table><thead><tr><th>${t("Day","Jour")}</th><th>${t("Time","Horaire")}</th><th>${t("Module","Module")}</th><th>${t("Sem","Sem")}</th><th>${isCo?"":t("Instructor","Enseignant")}</th></tr></thead><tbody id="ttBody"></tbody></table>
-    <p class="muted small" style="margin:8px 0 0">${t("One shared room — times must not overlap. Your own modules are highlighted.","Salle unique — les horaires ne doivent pas se chevaucher. Vos modules sont surlignés.")}</p></div>`);
+  /* ---- visual weekly timetable (everyone) ---- */
+  ttGridCard(v, slots, modById, { myId, lockYear:null, defaultTerm:ttDefaultTerm() });
+
+  if(!isCo) return;  /* professors: visual view only */
+
+  /* ---- edit slots (coordinator) ---- */
+  const grid=el(`<div class="card"><h2>${t("Edit slots","Modifier les créneaux")} — ${esc(AY)}</h2>
+    <table><thead><tr><th>${t("Day","Jour")}</th><th>${t("Time","Horaire")}</th><th>${t("Module","Module")}</th><th>${t("Sem","Sem")}</th><th>${t("Room","Salle")}</th><th></th></tr></thead><tbody id="ttBody"></tbody></table></div>`);
   v.appendChild(grid);
   const tb=$("#ttBody");
-  if(!slots||!slots.length) tb.appendChild(el(`<tr><td colspan="5"><div class="empty">${t("No slots yet.","Aucun créneau pour l’instant.")}</div></td></tr>`));
+  if(!slots||!slots.length) tb.appendChild(el(`<tr><td colspan="6"><div class="empty">${t("No slots yet.","Aucun créneau pour l’instant.")}</div></td></tr>`));
   (slots||[]).forEach(s=>{
-    const m=modById[s.module_id]||{}; const mine=m.teacher_id&&m.teacher_id===myId;
-    const tr=el(`<tr${mine?' style="background:rgba(18,48,107,.06)"':''}></tr>`);
-    if(isCo){
-      const wd=el(`<select class="sm">${wdOptions(s.weekday)}</select>`);
-      wd.onchange=async()=>{ await sb.from("timetable_slots").update({weekday:+wd.value}).eq("id",s.id); viewTimetable(v); };
-      const si=el(`<input class="sm" value="${esc((s.start_time||'').slice(0,5))}" style="width:66px">`);
-      si.onchange=async()=>{ const nv=normTime(si.value); if(nv===null){si.value=(s.start_time||'').slice(0,5);return;} await sb.from("timetable_slots").update({start_time:nv}).eq("id",s.id); s.start_time=nv; };
-      const ei=el(`<input class="sm" value="${esc((s.end_time||'').slice(0,5))}" style="width:66px">`);
-      ei.onchange=async()=>{ const nv=normTime(ei.value); if(nv===null){ei.value=(s.end_time||'').slice(0,5);return;} await sb.from("timetable_slots").update({end_time:nv}).eq("id",s.id); s.end_time=nv; };
-      const del=el(`<button class="sm danger">${t("Del","Suppr")}</button>`);
-      del.onclick=async()=>{ if(!confirm(t("Delete this slot? Sessions already generated are kept.",(LANG==="fr"?"Supprimer ce créneau ? Les séances déjà générées sont conservées.":null))))return; await sb.from("timetable_slots").delete().eq("id",s.id); viewTimetable(v); };
-      const c0=el(`<td></td>`); c0.appendChild(wd);
-      const c1=el(`<td></td>`); c1.appendChild(si); c1.appendChild(el(`<span class="muted"> – </span>`)); c1.appendChild(ei);
-      tr.appendChild(c0); tr.appendChild(c1);
-      tr.appendChild(el(`<td>${esc(m.name||"?")}${m.code?` <span class="muted small">(${esc(m.code)})</span>`:""}</td>`));
-      tr.appendChild(el(`<td class="muted">${esc(m.semester||"")}</td>`));
-      const ca=el(`<td></td>`); ca.appendChild(del); tr.appendChild(ca);
-    } else {
-      tr.innerHTML=`<td>${esc(wdName(s.weekday))}</td><td class="muted small">${esc((s.start_time||'').slice(0,5))}–${esc((s.end_time||'').slice(0,5))}</td><td>${esc(m.name||"?")}</td><td class="muted">${esc(m.semester||"")}</td><td class="muted small">${esc(m.teacher_name||"")}</td>`;
-    }
+    const m=modById[s.module_id]||{};
+    const tr=el(`<tr></tr>`);
+    const wd=el(`<select class="sm">${wdOptions(s.weekday)}</select>`);
+    wd.onchange=async()=>{ await sb.from("timetable_slots").update({weekday:+wd.value}).eq("id",s.id); viewTimetable(v); };
+    const si=el(`<input class="sm" value="${esc((s.start_time||'').slice(0,5))}" style="width:66px">`);
+    si.onchange=async()=>{ const nv=normTime(si.value); if(nv===null){si.value=(s.start_time||'').slice(0,5);return;} await sb.from("timetable_slots").update({start_time:nv}).eq("id",s.id); s.start_time=nv; };
+    const ei=el(`<input class="sm" value="${esc((s.end_time||'').slice(0,5))}" style="width:66px">`);
+    ei.onchange=async()=>{ const nv=normTime(ei.value); if(nv===null){ei.value=(s.end_time||'').slice(0,5);return;} await sb.from("timetable_slots").update({end_time:nv}).eq("id",s.id); s.end_time=nv; };
+    const rm=el(`<input class="sm" value="${esc(s.room||'')}" placeholder="${t('Room','Salle')}" style="width:92px">`);
+    rm.onchange=async()=>{ const rv=rm.value.trim(); await sb.from("timetable_slots").update({room:rv||null}).eq("id",s.id); s.room=rv; };
+    const del=el(`<button class="sm danger">${t("Del","Suppr")}</button>`);
+    del.onclick=async()=>{ if(!confirm(t("Delete this slot? Sessions already generated are kept.",(LANG==="fr"?"Supprimer ce créneau ? Les séances déjà générées sont conservées.":null))))return; await sb.from("timetable_slots").delete().eq("id",s.id); viewTimetable(v); };
+    const c0=el(`<td></td>`); c0.appendChild(wd);
+    const c1=el(`<td></td>`); c1.appendChild(si); c1.appendChild(el(`<span class="muted"> – </span>`)); c1.appendChild(ei);
+    tr.appendChild(c0); tr.appendChild(c1);
+    tr.appendChild(el(`<td>${esc(m.name||"?")}${m.code?` <span class="muted small">(${esc(m.code)})</span>`:""}</td>`));
+    tr.appendChild(el(`<td class="muted">${esc(m.semester||"")}</td>`));
+    const cr=el(`<td></td>`); cr.appendChild(rm); tr.appendChild(cr);
+    const ca=el(`<td></td>`); ca.appendChild(del); tr.appendChild(ca);
     tb.appendChild(tr);
   });
-  if(!isCo) return;  /* teachers: read-only */
 
   /* ---- add a single slot ---- */
   const modOpts=(modules||[]).map(m=>`<option value="${m.id}">${esc((m.code?m.code+" · ":"")+m.name)} [${esc(m.semester)}]</option>`).join("");
@@ -2333,6 +2426,7 @@ async function viewTimetable(v){
       <select id="ttWd" style="flex:1;min-width:100px">${wdOptions(1)}</select>
       <input id="ttStart" type="time" class="sm" style="width:110px">
       <input id="ttEnd" type="time" class="sm" style="width:110px">
+      <input id="ttRoom" class="sm" placeholder="${t('Room','Salle')}" style="width:100px">
       <button class="sm" id="ttAdd">${t("Add","Ajouter")}</button>
     </div><div id="ttErr"></div></div>`));
   const fillTtMod=()=>{ const sem=$("#ttSem").value; const list=(modules||[]).filter(m=>m.semester===sem);
@@ -2342,7 +2436,7 @@ async function viewTimetable(v){
     const module_id=$("#ttMod").value, weekday=+$("#ttWd").value, st=normTime($("#ttStart").value), en=normTime($("#ttEnd").value), eb=$("#ttErr");
     if(!module_id||st===null||en===null){ eb.innerHTML=`<div class="err">${t("Module, start and end time are required.","Module, heure de début et de fin requis.")}</div>`; return; }
     if(en<=st){ eb.innerHTML=`<div class="err">${t("End time must be after start time.","L’heure de fin doit suivre l’heure de début.")}</div>`; return; }
-    const { error }=await sb.from("timetable_slots").insert({module_id,weekday,start_time:st,end_time:en,academic_year:AY,semester:(modById[module_id]||{}).semester||"S1"});
+    const { error }=await sb.from("timetable_slots").insert({module_id,weekday,start_time:st,end_time:en,academic_year:AY,semester:(modById[module_id]||{}).semester||"S1",room:($("#ttRoom").value.trim()||null)});
     if(error){ eb.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     viewTimetable(v);
   };
@@ -2351,7 +2445,7 @@ async function viewTimetable(v){
   const modOptsBlank=`<option value="">${t("— module —","— module —")}</option>`+modOpts;
   v.appendChild(el(`<div class="card"><h2>${t("Bulk add","Ajout en lot")}</h2>
     <p class="muted small" style="margin:0 0 8px">${t("Add several weekly slots: pick module, day and times on each row, then Add all.","Ajoutez plusieurs créneaux : choisissez le module, le jour et les horaires sur chaque ligne, puis Tout ajouter.")}</p>
-    <table><thead><tr><th>${t("Sem","Sem")}</th><th>${t("Module","Module")}</th><th>${t("Day","Jour")}</th><th>${t("Start","Début")}</th><th>${t("End","Fin")}</th><th></th></tr></thead><tbody id="bkBody"></tbody></table>
+    <table><thead><tr><th>${t("Sem","Sem")}</th><th>${t("Module","Module")}</th><th>${t("Day","Jour")}</th><th>${t("Start","Début")}</th><th>${t("End","Fin")}</th><th>${t("Room","Salle")}</th><th></th></tr></thead><tbody id="bkBody"></tbody></table>
     <div class="row" style="margin-top:8px;gap:8px"><button class="sm ghost" id="bkAddRow">+ ${t("Add row","Ajouter une ligne")}</button><button class="sm" id="bkSave">${t("Add all","Tout ajouter")}</button></div>
     <div id="bkErr"></div></div>`));
   const bkBody=$("#bkBody");
@@ -2362,6 +2456,7 @@ async function viewTimetable(v){
     <td><select class="sm bkWd">${wdOptions(1)}</select></td>
     <td><input type="time" class="sm bkSt" style="width:100px"></td>
     <td><input type="time" class="sm bkEn" style="width:100px"></td>
+    <td><input class="sm bkRm" placeholder="${t('Room','Salle')}" style="width:84px"></td>
     <td><button class="sm danger bkDel" title="${t("Remove","Retirer")}">\u2715</button></td></tr>`);
     const semSel=tr.querySelector(".bkSem"), modSel=tr.querySelector(".bkMod");
     semSel.onchange=()=>{ const list=(modules||[]).filter(m=>m.semester===semSel.value);
@@ -2379,7 +2474,7 @@ async function viewTimetable(v){
       if(!mid){ errs.push(t("row","ligne")+" "+(i+1)+": "+t("no module","aucun module")); return; }
       if(st===null||en===null){ errs.push(t("row","ligne")+" "+(i+1)+": "+t("times required","horaires requis")); return; }
       if(en<=st){ errs.push(t("row","ligne")+" "+(i+1)+": "+t("end must be after start","la fin doit suivre le début")); return; }
-      rows.push({module_id:mid,weekday:+tr.querySelector(".bkWd").value,start_time:st,end_time:en,academic_year:AY,semester:(modById[mid]||{}).semester||"S1"});
+      rows.push({module_id:mid,weekday:+tr.querySelector(".bkWd").value,start_time:st,end_time:en,academic_year:AY,semester:(modById[mid]||{}).semester||"S1",room:(tr.querySelector(".bkRm").value.trim()||null)});
     });
     if(!rows.length){ eb.innerHTML=`<div class="err">${t("Nothing to add.","Rien à ajouter.")}${errs.length?"<br>"+esc(errs.join(" · ")):""}</div>`; return; }
     const { error }=await sb.from("timetable_slots").insert(rows);
