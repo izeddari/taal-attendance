@@ -849,7 +849,7 @@ async function renderAYBar(){
   bar.appendChild(vsel);
   if(VIEW_AS) bar.appendChild(el(`<span class="right small" style="color:var(--gold);font-weight:600">${t("Viewing as","Vue en tant que")} ${esc(VIEW_AS.full_name||VIEW_AS.email||t("professor","professeur"))}</span>`));
   else bar.appendChild(el(`<span class="right small muted">${t("applies to new sessions &amp; the roster you manage","s’applique aux nouvelles séances et à la liste que vous gérez")}</span>`));
-  const { data:profs } = await sb.from("profiles").select("id,full_name,email").neq("id",ME.id).order("full_name");
+  const { data:profs } = await sb.from("profiles").select("id,full_name,email,role").neq("id",ME.id).in("role",["teacher","coordinator"]).order("full_name");
   vsel.innerHTML=`<option value="">${t("Coordinator (me)","Coordinateur (moi)")}</option>`+(profs||[]).map(p=>`<option value="${p.id}" ${VIEW_AS&&VIEW_AS.id===p.id?"selected":""}>${esc(p.full_name||p.email)}</option>`).join("");
   vsel.onchange=()=>{ const id=vsel.value; VIEW_AS = id ? ((profs||[]).find(p=>p.id===id)||{id}) : null; renderApp(); };
 }
