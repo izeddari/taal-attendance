@@ -567,15 +567,24 @@ async function viewStudentAttendance(v){
     <p class="muted small" style="margin:0">${t("Attendance % = (present + late) ÷ sessions recorded for you. P present · L late · A absent (grey = justified).","% de présence = (présent + retard) ÷ séances enregistrées pour vous. P présent · L retard · A absent (gris = justifié).")}</p></div>`));
   if(!enrolledIds.length){ v.appendChild(el(`<div class="card"><div class="empty">${t("You're not enrolled in any module for this year yet.","Vous n’êtes inscrit·e à aucun module pour cette année pour l’instant.")}</div></div>`)); return; }
 
-  enrolledIds.map(id=>modById[id]).filter(Boolean)
-    .sort((a,b)=> (a.semester||"").localeCompare(b.semester||"") || (a.code||"").localeCompare(b.code||""))
-    .forEach(m=>{
-      const msess=(sessByMod[m.id]||[]);
-      let p=0,l=0,a=0,j=0;
-      msess.forEach(s=>{ const mk=myMark[s.id]; if(!mk)return;
-        if(mk.status==="present")p++; else if(mk.status==="late")l++; else if(mk.status==="absent"){ a++; if(!mk.justified)j++; } });
-      const marked=p+l+a, pct=PCT(p,l,a);
-      const card=el(`<div class="card">
+  ensureTTCss();
+  const myMods=enrolledIds.map(id=>modById[id]).filter(Boolean);
+  const byTerm={Fall:[],Spring:[]};
+  myMods.forEach(m=>{ const tm=termOf(m.semester); (byTerm[tm]||byTerm.Fall).push(m); });
+  Object.values(byTerm).forEach(arr=>arr.sort((a,b)=>(a.semester||"").localeCompare(b.semester||"")||(a.code||"").localeCompare(b.code||"")));
+  const hasBoth=byTerm.Fall.length && byTerm.Spring.length;
+  let curTerm=ttDefaultTerm(); if(!byTerm[curTerm].length){ curTerm=byTerm.Fall.length?"Fall":"Spring"; }
+  const tms=[["Fall",t("Fall","Automne")],["Spring",t("Spring","Printemps")]];
+  const ctrl=el(`<div class="card"><div class="row" style="gap:12px;align-items:center;flex-wrap:wrap"><span class="ttseg" id="saTerm">${tms.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join("")}</span><span class="muted small" id="saNote"></span></div></div>`);
+  if(hasBoth) v.appendChild(ctrl);
+  const box=el(`<div></div>`); v.appendChild(box);
+  const buildCard=(m)=>{
+    const msess=(sessByMod[m.id]||[]);
+    let p=0,l=0,a=0,j=0;
+    msess.forEach(s=>{ const mk=myMark[s.id]; if(!mk)return;
+      if(mk.status==="present")p++; else if(mk.status==="late")l++; else if(mk.status==="absent"){ a++; if(!mk.justified)j++; } });
+    const marked=p+l+a, pct=PCT(p,l,a);
+    const card=el(`<div class="card">
         <div class="row" style="justify-content:space-between;align-items:baseline">
           <h3 style="margin:0">${esc(m.name)}${m.code?` <span class="muted small">(${esc(m.code)})</span>`:""} <span class="muted small">· ${esc(m.semester||"")}</span></h3>
           <strong class="count">${pct===null?"—":pct+"%"}</strong>
@@ -584,19 +593,30 @@ async function viewStudentAttendance(v){
         <div class="muted small" id="d_${m.id}" style="display:none"></div>
         <a href="#" class="small" style="color:var(--brand)" data-tgl="${m.id}">${t("Show sessions","Voir les séances")}</a>
       </div>`);
-      const det=card.querySelector(`#d_${m.id}`);
-      det.innerHTML = msess.length ? msess.map(s=>{
+    const det=card.querySelector(`#d_${m.id}`);
+    det.innerHTML = msess.length ? msess.map(s=>{
         const mk=myMark[s.id]; let cls="excused",lab=t("not recorded","non enregistré");
         if(mk){ if(mk.status==="present"){cls="present";lab=t("Present","Présent");}
           else if(mk.status==="late"){cls="late";lab=t("Late","Retard");}
           else if(mk.status==="absent"){cls=mk.justified?"excused":"absent";lab=mk.justified?t("Absent (justified)","Absent (justifié)"):t("Absent","Absent");} }
         return `<div class="row" style="justify-content:space-between;padding:3px 0;border-bottom:1px solid var(--line,#eee)"><span>${esc(s.session_date)}${s.topic?` · ${esc(topicLabel(s.topic))}`:""}</span><span class="pill ${cls}">${lab}</span></div>`;
       }).join("") : `<div class="empty">${t("No sessions yet.","Aucune séance pour l’instant.")}</div>`;
-      card.querySelector(`[data-tgl="${m.id}"]`).onclick=(e)=>{ e.preventDefault();
+    card.querySelector(`[data-tgl="${m.id}"]`).onclick=(e)=>{ e.preventDefault();
         const open=det.style.display!=="none"; det.style.display=open?"none":"block";
         e.target.textContent=open?t("Show sessions","Voir les séances"):t("Hide sessions","Masquer les séances"); };
-      v.appendChild(card);
-    });
+    return card;
+  };
+  const render=()=>{ box.innerHTML="";
+    const arr=byTerm[curTerm]||[];
+    if(!arr.length) box.appendChild(el(`<div class="card"><div class="empty">${t("No modules in this term.","Aucun module ce semestre.")}</div></div>`));
+    else arr.forEach(m=>box.appendChild(buildCard(m)));
+    const note=$("#saNote");
+    if(note){ const upcoming = curTerm!==ttDefaultTerm() && arr.length && arr.every(m=>!(sessByMod[m.id]||[]).length);
+      note.textContent = upcoming ? t("Upcoming term — attendance starts once sessions begin.","Semestre à venir — les présences débutent avec les séances.") : ""; }
+  };
+  if(hasBoth){ const paint=()=>ctrl.querySelectorAll("#saTerm button").forEach(x=>x.classList.toggle("active",x.dataset.k===curTerm));
+    ctrl.querySelectorAll("#saTerm button").forEach(b=>b.onclick=()=>{ curTerm=b.dataset.k; paint(); render(); }); paint(); }
+  render();
 }
 function fmtKeyDate(iso){
   if(!iso) return "";
@@ -1651,6 +1671,13 @@ async function viewStudents(v){
       <span class="muted small">${t("(last year's Year 1 → this year's Year 2; Year 2 graduates)","(Year 1 de l’an dernier → Year 2 cette année ; Year 2 diplômés)")}</span>
     </div>
     <div id="cfMsg"></div>
+    <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap;align-items:center">
+      <span class="muted small">${t("Enroll a whole year in all its modules","Inscrire toute une année à tous ses modules")}</span>
+      <select id="enYr" style="width:auto"><option value="Year 1">Year 1</option><option value="Year 2">Year 2</option></select>
+      <button class="sm ghost" id="enBtn">${t("Enroll cohort","Inscrire la promotion")}</button>
+      <span class="muted small">${t("(core modules; small-group seminars keep their own rosters)","(modules du tronc commun ; les séminaires en petit groupe gardent leur propre liste)")}</span>
+    </div>
+    <div id="enMsg"></div>
     <div id="sErr"></div>
     <table style="margin-top:14px"><thead><tr><th>${t("Name","Nom")}</th><th>${t("Code","Code")}</th><th>${t("Year","Année")}</th><th>${t("Email","E-mail")}</th><th></th></tr></thead><tbody id="sBody"></tbody></table>
   </div>`));
@@ -1659,6 +1686,26 @@ async function viewStudents(v){
       const d=el(`<button class="sm danger">${t("Delete","Supprimer")}</button>`); d.onclick=async()=>{ if(!confirm(t("Delete "+st.full_name+"?",(LANG==="fr"?("Supprimer "+st.full_name+" ?"):null))))return; await sb.from("students").delete().eq("id",st.id); viewStudents(v); };
       tr.lastChild.appendChild(d); b.appendChild(tr); }); };
   draw(students);
+  const enBtn=$("#enBtn"); if(enBtn) enBtn.onclick=async()=>{
+    const year=$("#enYr").value, box=$("#enMsg");
+    box.innerHTML=`<div class="muted small">${t("Enrolling…","Inscription…")}</div>`;
+    const { data:stus, error:e1 }=await sb.from("students").select("id").eq("academic_year",AY).eq("year_group",year);
+    if(e1){ box.innerHTML=`<div class="err">${esc(e1.message)}</div>`; return; }
+    const { data:mods, error:e2 }=await sb.from("modules").select("id,semester,small_group");
+    if(e2){ box.innerHTML=`<div class="err">${esc(e2.message)}</div>`; return; }
+    const yrMods=(mods||[]).filter(m=>SEM_YEAR[m.semester]===year && !m.small_group);
+    if(!stus||!stus.length){ box.innerHTML=`<div class="err">${t("No students in ","Aucun étudiant en ")+esc(year)}.</div>`; return; }
+    if(!yrMods.length){ box.innerHTML=`<div class="err">${t("No core modules for ","Aucun module pour ")+esc(year)}.</div>`; return; }
+    const modIds=yrMods.map(m=>m.id);
+    const { data:existing }=await sb.from("enrollments").select("student_id,module_id").eq("academic_year",AY).in("module_id",modIds);
+    const have=new Set((existing||[]).map(e=>e.student_id+"|"+e.module_id));
+    const rows=[];
+    stus.forEach(st=>yrMods.forEach(m=>{ if(!have.has(st.id+"|"+m.id)) rows.push({student_id:st.id,module_id:m.id,academic_year:AY}); }));
+    if(!rows.length){ box.innerHTML=`<div class="muted small">${t("Everyone is already enrolled.","Tout le monde est déjà inscrit.")}</div>`; return; }
+    let added=0;
+    for(let i=0;i<rows.length;i+=400){ const chunk=rows.slice(i,i+400); const { error }=await sb.from("enrollments").insert(chunk); if(error){ box.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; } added+=chunk.length; }
+    box.innerHTML=`<div class="muted small">${added} ${t("new enrollment(s) added.","inscription(s) ajoutée(s).")} ${stus.length} ${t("students","étudiants")} × ${yrMods.length} ${t("modules","modules")}.</div>`;
+  };
   $("#sAdd").onclick=async()=>{
     const full_name=$("#sName").value.trim(); if(!full_name){ $("#sErr").innerHTML=`<div class="err">${t("Name required.","Nom requis.")}</div>`; return; }
     const { error }=await sb.from("students").insert({full_name, student_code:$("#sCode").value.trim()||null, year_group:$("#sYear").value, email:$("#sEmail").value.trim()||null, academic_year:AY});
@@ -2541,6 +2588,17 @@ async function viewTimetable(v){
 }
 
 /* ====================== SIGN-UPS (coordinator) ====================== */
+async function autoEnrollStudent(studentId, year){
+  if(year!=="Year 1" && year!=="Year 2") return;   // Année de réserve: enroll individually
+  const { data:mods }=await sb.from("modules").select("id,semester,small_group");
+  const yrMods=(mods||[]).filter(m=>SEM_YEAR[m.semester]===year && !m.small_group);
+  if(!yrMods.length) return;
+  const modIds=yrMods.map(m=>m.id);
+  const { data:existing }=await sb.from("enrollments").select("module_id").eq("academic_year",AY).eq("student_id",studentId).in("module_id",modIds);
+  const have=new Set((existing||[]).map(e=>e.module_id));
+  const rows=yrMods.filter(m=>!have.has(m.id)).map(m=>({student_id:studentId,module_id:m.id,academic_year:AY}));
+  for(let i=0;i<rows.length;i+=400){ await sb.from("enrollments").insert(rows.slice(i,i+400)); }
+}
 async function approveReq(r, override, msg, v){
   const { error }=await sb.rpc("approve_signup",{ p_request:r.id, p_override:override, p_note:null });
   if(error){
@@ -2550,6 +2608,8 @@ async function approveReq(r, override, msg, v){
     }
     msg.innerHTML=`<div class="err">${esc(error.message)}</div>`; return;
   }
+  try{ const { data:stu }=await sb.from("students").select("id,year_group").eq("student_code",r.apogee).eq("academic_year",AY).maybeSingle();
+    if(stu && stu.id) await autoEnrollStudent(stu.id, stu.year_group); }catch(e){}
   viewSignups(v);
 }
 async function viewSignups(v){
