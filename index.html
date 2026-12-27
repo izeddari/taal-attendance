@@ -147,7 +147,7 @@ let CURRENT_TAB = "mark";
 function switchLang(l){
   LANG = l; try{ localStorage.setItem("taal_lang", l); }catch(e){}
   document.documentElement.lang = l;
-  if(ME) renderApp(); else renderLogin();
+  if(ME){ if(ME.role==="student") routeStudent(); else renderApp(); } else renderLogin();
 }
 function langToggleHTML(){
   return `<span class="langtog">
