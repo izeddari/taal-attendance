@@ -927,24 +927,26 @@ async function viewMark(v){
     <div id="dateBanner"></div>
     <div id="gapBanner"></div>
     <div class="row">
-      <div style="flex:1;min-width:110px"><label>${t("Semester","Semestre")}</label>
-        <select id="sem">${sems.map(s=>`<option value="${s}">${s}</option>`).join("")}</select></div>
+      ${effCoord()?`<div style="flex:1;min-width:110px"><label>${t("Semester","Semestre")}</label>
+        <select id="sem">${sems.map(s=>`<option value="${s}">${s}</option>`).join("")}<option value="all">${t("All semesters","Tous les semestres")}</option></select></div>`:``}
       <div style="flex:2;min-width:170px"><label>${t("Module","Module")}</label>
         <select id="mod"></select></div>
     </div>
     <div id="sessWrap" style="margin-top:12px"></div>
   </div>`));
   const fillModules=()=>{
-    const sem=$("#sem").value;
-    const list=mods.filter(m=>m.semester===sem);
-    $("#mod").innerHTML=list.map(m=>`<option value="${m.id}">${m.code?esc(m.code)+" · ":""}${esc(m.name)}</option>`).join("");
+    const semSel=$("#sem");
+    const sem = semSel ? semSel.value : "all";
+    const list = (sem==="all") ? mods.slice() : mods.filter(m=>m.semester===sem);
+    const multi = (sem==="all");
+    $("#mod").innerHTML=list.map(m=>`<option value="${m.id}">${m.code?esc(m.code)+" · ":""}${esc(m.name)}${multi?" ("+esc(m.semester)+")":""}</option>`).join("");
     if(list.length){ loadSessions(list[0].id); }
-    else { $("#sessWrap").innerHTML=`<div class="empty">${t("No modules in this semester.","Aucun module dans ce semestre.")}</div>`; }
+    else { $("#sessWrap").innerHTML=`<div class="empty">${t("No modules.","Aucun module.")}</div>`; }
   };
-  $("#sem").onchange=fillModules;
+  if($("#sem")) $("#sem").onchange=fillModules;
   $("#mod").onchange=()=>loadSessions($("#mod").value);
   fillModules();
-  const jumpTo=(m)=>{ const semSel=$("#sem"); if(semSel.value!==m.semester){ semSel.value=m.semester; fillModules(); } const modSel=$("#mod"); modSel.value=m.id; loadSessions(m.id); const sw=$("#sessWrap"); if(sw) sw.scrollIntoView({behavior:"smooth",block:"nearest"}); };
+  const jumpTo=(m)=>{ const semSel=$("#sem"); if(semSel && semSel.value!=="all" && semSel.value!==m.semester){ semSel.value=m.semester; fillModules(); } const modSel=$("#mod"); if(modSel) modSel.value=m.id; loadSessions(m.id); const sw=$("#sessWrap"); if(sw) sw.scrollIntoView({behavior:"smooth",block:"nearest"}); };
   if(!effCoord()) gapsForModules(mods).then(items=>{ const gb=$("#gapBanner"); if(!gb||!items.length) return;
     const box=el(`<div class="note" style="background:#fbe9e9;border-color:#f1cccc;margin:4px 0 0"><div style="font-weight:600;color:var(--red);margin-bottom:4px">${t("Attendance to complete","Présences à compléter")} (${items.length})</div></div>`);
     items.forEach(it=>{ const lbl=(it.m.code?it.m.code+" · ":"")+it.m.name;
