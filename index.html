@@ -2296,6 +2296,7 @@ function ensureTTCss(){ if(document.getElementById("ttcss"))return; const st=doc
   .ttblk .ttcode{font-weight:700;font-size:11.5px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ttblk .tttime{font-size:10px;opacity:.85}
   .ttblk .ttrm{font-size:10px;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ttblk .ttins{font-size:10px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-style:italic}
   .ttblk.mine{box-shadow:0 0 0 2px var(--brand,#12306b) inset}
   .ttagenda{display:none}
   .ttagday{font-weight:700;margin:12px 0 4px;color:var(--brand,#12306b)}
@@ -2329,7 +2330,8 @@ function ttGridNode(slots, modById, myId){
     byDay[d].forEach(it=>{ const m=modById[it.slot.module_id]||{}, c=ttColor(m.code||m.id||"x"), mine=myId&&m.teacher_id===myId;
       const ht=Math.max(28,(it.e-it.s)*PX), wpct=100/it.lanes, lpct=it.lane*wpct;
       const room=it.slot.room?`<div class="ttrm">\u{1F4CD} ${esc(it.slot.room)}</div>`:"";
-      body.appendChild(el(`<div class="ttblk${mine?" mine":""}" style="top:${(it.s-top)*PX}px;height:${ht}px;left:${lpct}%;width:calc(${wpct}% - 4px);background:${c.bg};border-color:${c.bd};color:${c.tx}"><div class="ttcode">${esc(m.code||m.name||"?")}</div><div class="tttime">${esc((it.slot.start_time||"").slice(0,5))}\u2013${esc((it.slot.end_time||"").slice(0,5))}</div>${room}</div>`)); });
+      const ins=m.teacher_name?`<div class="ttins">${esc(m.teacher_name)}</div>`:"";
+      body.appendChild(el(`<div class="ttblk${mine?" mine":""}" style="top:${(it.s-top)*PX}px;height:${ht}px;left:${lpct}%;width:calc(${wpct}% - 4px);background:${c.bg};border-color:${c.bd};color:${c.tx}"><div class="ttcode">${esc(m.code||m.name||"?")}</div><div class="tttime">${esc((it.slot.start_time||"").slice(0,5))}\u2013${esc((it.slot.end_time||"").slice(0,5))}</div>${ins}${room}</div>`)); });
     grid.appendChild(col);
   });
   wrap.appendChild(grid);
