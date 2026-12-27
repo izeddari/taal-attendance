@@ -2292,7 +2292,7 @@ function ensureTTCss(){ if(document.getElementById("ttcss"))return; const st=doc
   .ttgut{position:relative}
   .tthour{position:absolute;left:0;font-size:10px;color:var(--muted);transform:translateY(-6px);font-variant-numeric:tabular-nums}
   .ttcol{position:relative;border-radius:8px;border:1px solid var(--line,#eef0f3);background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(60*var(--pxmin) - 1px),var(--line,#eef0f3) calc(60*var(--pxmin)))}
-  .ttblk{position:absolute;border:1px solid;border-radius:8px;padding:3px 6px;overflow:hidden;box-sizing:border-box}
+  .ttblk{position:absolute;border:1px solid;border-radius:8px;padding:3px 6px;overflow:hidden;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:1px}
   .ttblk .ttname{font-weight:700;font-size:11px;line-height:1.18;overflow:hidden}
   .ttblk .ttc{font-weight:700;opacity:.65;font-size:9.5px;letter-spacing:.2px}
   .ttblk .tttime{font-size:10px;opacity:.85}
