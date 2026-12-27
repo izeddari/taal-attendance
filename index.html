@@ -2329,8 +2329,8 @@ async function viewTimetable(v){
     <div class="row">
       <select id="ttMod" style="flex:2;min-width:180px">${modOpts}</select>
       <select id="ttWd" style="flex:1;min-width:100px">${wdOptions(1)}</select>
-      <input id="ttStart" class="sm" placeholder="10:00" style="width:90px">
-      <input id="ttEnd" class="sm" placeholder="12:00" style="width:90px">
+      <input id="ttStart" type="time" class="sm" style="width:110px">
+      <input id="ttEnd" type="time" class="sm" style="width:110px">
       <button class="sm" id="ttAdd">${t("Add","Ajouter")}</button>
     </div><div id="ttErr"></div></div>`));
   $("#ttAdd").onclick=async()=>{
@@ -2342,25 +2342,36 @@ async function viewTimetable(v){
     viewTimetable(v);
   };
 
-  /* ---- bulk add ---- */
+  /* ---- bulk add (point & click) ---- */
+  const modOptsBlank=`<option value="">${t("— module —","— module —")}</option>`+modOpts;
   v.appendChild(el(`<div class="card"><h2>${t("Bulk add","Ajout en lot")}</h2>
-    <p class="muted small" style="margin:0 0 8px">${t("One line per slot: code, day, start, end — e.g. TAAL101, Monday, 10:00, 12:00","Une ligne par créneau : code, jour, début, fin — ex. TAAL101, lundi, 10:00, 12:00")}</p>
-    <textarea id="ttBulk" rows="5" style="width:100%;box-sizing:border-box" placeholder="TAAL101, Monday, 10:00, 12:00"></textarea>
-    <div class="row" style="margin-top:8px"><button class="sm" id="ttBulkAdd">${t("Add all","Tout ajouter")}</button></div>
-    <div id="ttBulkErr"></div></div>`));
-  $("#ttBulkAdd").onclick=async()=>{
-    const lines=$("#ttBulk").value.split("\n").map(x=>x.trim()).filter(Boolean);
-    const byCode={}; (modules||[]).forEach(m=>{ if(m.code) byCode[m.code.toLowerCase()]=m; });
-    const rows=[],errs=[];
-    lines.forEach((ln,i)=>{ const p=ln.split(/[,;\t]/).map(x=>x.trim());
-      if(p.length<4){ errs.push((i+1)+": "+t("need 4 fields","4 champs requis")); return; }
-      const m=byCode[(p[0]||"").toLowerCase()]; if(!m){ errs.push((i+1)+": "+t("unknown code","code inconnu")+" "+p[0]); return; }
-      const wd=parseWeekday(p[1]); if(wd===null){ errs.push((i+1)+": "+t("bad day","jour invalide")+" "+p[1]); return; }
-      const st=normTime(p[2]), en=normTime(p[3]); if(st===null||en===null||en<=st){ errs.push((i+1)+": "+t("bad time","horaire invalide")); return; }
-      rows.push({module_id:m.id,weekday:wd,start_time:st,end_time:en,academic_year:AY,semester:m.semester||"S1"});
+    <p class="muted small" style="margin:0 0 8px">${t("Add several weekly slots: pick module, day and times on each row, then Add all.","Ajoutez plusieurs créneaux : choisissez le module, le jour et les horaires sur chaque ligne, puis Tout ajouter.")}</p>
+    <table><thead><tr><th>${t("Module","Module")}</th><th>${t("Day","Jour")}</th><th>${t("Start","Début")}</th><th>${t("End","Fin")}</th><th></th></tr></thead><tbody id="bkBody"></tbody></table>
+    <div class="row" style="margin-top:8px;gap:8px"><button class="sm ghost" id="bkAddRow">+ ${t("Add row","Ajouter une ligne")}</button><button class="sm" id="bkSave">${t("Add all","Tout ajouter")}</button></div>
+    <div id="bkErr"></div></div>`));
+  const bkBody=$("#bkBody");
+  const addRow=()=>{ const tr=el(`<tr>
+    <td><select class="sm bkMod" style="min-width:150px">${modOptsBlank}</select></td>
+    <td><select class="sm bkWd">${wdOptions(1)}</select></td>
+    <td><input type="time" class="sm bkSt" style="width:108px"></td>
+    <td><input type="time" class="sm bkEn" style="width:108px"></td>
+    <td><button class="sm danger bkDel" title="${t("Remove","Retirer")}">\u2715</button></td></tr>`);
+    tr.querySelector(".bkDel").onclick=()=>tr.remove();
+    bkBody.appendChild(tr); };
+  addRow(); addRow(); addRow();
+  $("#bkAddRow").onclick=addRow;
+  $("#bkSave").onclick=async()=>{
+    const eb=$("#bkErr"); const rows=[], errs=[];
+    [...bkBody.querySelectorAll("tr")].forEach((tr,i)=>{
+      const mid=tr.querySelector(".bkMod").value, sv=tr.querySelector(".bkSt").value, ev=tr.querySelector(".bkEn").value;
+      if(!mid && !sv && !ev) return;  // untouched row
+      const st=normTime(sv), en=normTime(ev);
+      if(!mid){ errs.push(t("row","ligne")+" "+(i+1)+": "+t("no module","aucun module")); return; }
+      if(st===null||en===null){ errs.push(t("row","ligne")+" "+(i+1)+": "+t("times required","horaires requis")); return; }
+      if(en<=st){ errs.push(t("row","ligne")+" "+(i+1)+": "+t("end must be after start","la fin doit suivre le début")); return; }
+      rows.push({module_id:mid,weekday:+tr.querySelector(".bkWd").value,start_time:st,end_time:en,academic_year:AY,semester:(modById[mid]||{}).semester||"S1"});
     });
-    const eb=$("#ttBulkErr");
-    if(!rows.length){ eb.innerHTML=`<div class="err">${t("Nothing valid to add.","Rien de valide à ajouter.")}${errs.length?"<br>"+esc(errs.join(" · ")):""}</div>`; return; }
+    if(!rows.length){ eb.innerHTML=`<div class="err">${t("Nothing to add.","Rien à ajouter.")}${errs.length?"<br>"+esc(errs.join(" · ")):""}</div>`; return; }
     const { error }=await sb.from("timetable_slots").insert(rows);
     if(error){ eb.innerHTML=`<div class="err">${esc(error.message)}</div>`; return; }
     if(errs.length) alert(t("Added ","Ajouté ")+rows.length+t(" slot(s). Skipped: "," créneau(x). Ignoré : ")+errs.join(" · "));
