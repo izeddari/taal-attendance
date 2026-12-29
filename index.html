@@ -255,7 +255,7 @@ function renderLogin(msg){
         <div style="text-align:center;margin-bottom:12px">${langToggleHTML()}</div>
         <h2 style="margin:0 0 2px;text-align:center">Theoretical &amp; Applied Linguistics</h2>
         <p class="muted small" style="text-align:center;margin:0 0 3px">${t("Master Attendance · English Department","Présences du Master · Département d’anglais")}</p>
-        <p class="muted small" style="text-align:center;margin:0 0 16px">FLSH · Université Mohammed V de Rabat</p>
+        <p class="muted small" style="text-align:center;margin:0 0 16px">${t("FLSH · Mohammed V University in Rabat","FLSH · Université Mohammed V de Rabat")}</p>
         <p class="muted small">${t("Sign in with the email and password set for you.","Connectez-vous avec l’e-mail et le mot de passe qui vous ont été attribués.")}</p>
         ${msg?`<div class="err">${esc(msg)}</div>`:""}
         <div id="loginErr"></div>
@@ -460,7 +460,7 @@ async function renderStudentApp(){
         <img class="brandlogo" src="https://flshr-um5.ac.ma/sites/default/files/Logo01.png" alt="FLSH" onerror="this.style.display='none'">
         <img class="taallogo" src="icon-192.png" alt="TAAL">
         <div style="min-width:0"><h1>Theoretical &amp; Applied Linguistics</h1>
-          <div class="subttl">${t("Master · English Dept · FLSH, UM5 – Rabat","Master · Dépt d’anglais · FLSH, UM5 – Rabat")}</div></div>
+          <div class="subttl">${t("Master · English Dept · FLSH, Mohammed V University in Rabat","Master · Dépt d’anglais · FLSH, Université Mohammed V de Rabat")}</div></div>
       </div>
       <div class="hctrl">
         <span class="who">${esc(ME.full_name||ME.email)} · ${t("Student","Étudiant")}</span>
@@ -473,7 +473,7 @@ async function renderStudentApp(){
     <div class="wrap">
       <div class="tabs" id="stabs"></div>
       <div id="sview"></div>
-      <div class="appfoot">© TAAL 2027 · Theoretical &amp; Applied Linguistics · English Dept, FLSH, Université Mohammed V de Rabat</div>
+      <div class="appfoot">${t("© TAAL 2027 · Theoretical &amp; Applied Linguistics · English Dept, FLSH, Mohammed V University in Rabat","© TAAL 2027 · Theoretical &amp; Applied Linguistics · Dépt d’anglais, FLSH, Université Mohammed V de Rabat")}</div>
     </div></div>`));
   wireLangToggle();
   $("#out").onclick=logout;
@@ -853,7 +853,7 @@ function renderApp(){
           <img class="taallogo" src="icon-192.png" alt="TAAL">
           <div style="min-width:0">
             <h1>Theoretical &amp; Applied Linguistics</h1>
-            <div class="subttl">${t("Master attendance · English Dept · FLSH, Université Mohammed V – Rabat","Présences du Master · Dépt d’anglais · FLSH, Université Mohammed V – Rabat")}</div>
+            <div class="subttl">${t("Master attendance · English Dept · FLSH, Mohammed V University in Rabat","Présences du Master · Dépt d’anglais · FLSH, Université Mohammed V de Rabat")}</div>
           </div>
         </div>
         <div class="hctrl">
@@ -869,7 +869,7 @@ function renderApp(){
         <div id="aybar" class="toolbar" style="margin-bottom:6px"></div>
         <div class="tabs" id="tabs"></div>
         <div id="view"></div>
-        <div class="appfoot">© TAAL 2027 · Theoretical &amp; Applied Linguistics · English Dept, FLSH, Université Mohammed V de Rabat</div>
+        <div class="appfoot">${t("© TAAL 2027 · Theoretical &amp; Applied Linguistics · English Dept, FLSH, Mohammed V University in Rabat","© TAAL 2027 · Theoretical &amp; Applied Linguistics · Dépt d’anglais, FLSH, Université Mohammed V de Rabat")}</div>
       </div>
     </div>`));
   wireLangToggle();

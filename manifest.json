@@ -1,7 +1,7 @@
 {
   "name": "Attendance — Theoretical & Applied Linguistics",
   "short_name": "TAAL Attendance",
-  "description": "Student attendance for the Master in Theoretical and Applied Linguistics, English Department, FLSH — Université Mohammed V, Rabat.",
+  "description": "Student attendance for the Master in Theoretical and Applied Linguistics, English Department, FLSH — Mohammed V University in Rabat.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
