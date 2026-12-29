@@ -5,22 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Attendance — Theoretical & Applied Linguistics</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#12306b">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#17a2b8">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TAAL Attendance">
+<!-- TAAL splash: shows once per browser session. Delete this script to show it on every launch. -->
+<script>(function(){try{if(sessionStorage.getItem('taal-splash-shown'))document.documentElement.className+=' nosplash';else sessionStorage.setItem('taal-splash-shown','1');}catch(e){}})();</script>
 <style>
   :root{
     --bg:#f4f6f9; --card:#fff; --ink:#1b2430; --muted:#6b7684;
-    --line:#e3e6eb; --brand:#12306b; --brand-d:#0d2350; --gold:#c9a227;
+    --line:#e3e6eb; --brand:#12306b; --brand-d:#0d2350; --teal:#17a2b8; --teal-d:#0f7c8c;
     --green:#1f9d57; --red:#d64545; --amber:#d98a1a; --slate:#5b6472;
     --radius:12px; --shadow:0 1px 3px rgba(20,30,50,.08),0 6px 18px rgba(20,30,50,.06);
   }
   *{box-sizing:border-box}
   body{margin:0;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-  header{background:var(--brand);color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) 10px calc(16px + env(safe-area-inset-left,0px));display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;position:sticky;top:0;z-index:10;border-bottom:3px solid var(--gold)}
+  header{background:var(--brand);color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) 10px calc(16px + env(safe-area-inset-left,0px));display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;position:sticky;top:0;z-index:10;border-bottom:3px solid var(--teal)}
   .hbrand{display:flex;align-items:center;gap:12px;flex:1 1 auto;min-width:0}
   .hctrl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
   header h1{font-size:16px;margin:0;font-weight:600;line-height:1.2}
@@ -30,7 +33,7 @@
   .appfoot{text-align:center;color:var(--muted);font-size:11.5px;margin:26px 0 calc(16px + env(safe-area-inset-bottom,0px));padding-top:14px;border-top:1px solid var(--line)}
   .netpill{font-size:11px;padding:3px 9px;border-radius:11px;font-weight:600;white-space:nowrap}
   .netpill.off{background:#b00020;color:#fff}
-  .netpill.pend{background:var(--gold);color:#3a2d00}
+  .netpill.pend{background:var(--teal);color:#fff}
   .langtog{display:inline-flex;border:1px solid rgba(255,255,255,.5);border-radius:8px;overflow:hidden}
   .langtog .lt{background:transparent;color:#fff;border:none;border-radius:0;padding:5px 9px;font-size:12px;font-weight:700;min-width:34px}
   .langtog .lt.on{background:#fff;color:var(--brand)}
@@ -103,9 +106,37 @@
   .plightbox{position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;z-index:1000;padding:20px;cursor:zoom-out}
   .plightbox img{max-width:min(92vw,520px);max-height:84vh;border-radius:14px;box-shadow:0 14px 50px rgba(0,0,0,.5)}
   .plightbox .cap{position:absolute;left:0;right:0;bottom:22px;text-align:center;color:#fff;font-size:14px;font-weight:600}
+  /* ---- TAAL splash preloader ---- */
+  html.nosplash #preloader{display:none!important}
+  #preloader{position:fixed;inset:0;z-index:9999;background:#f7fafd;display:grid;place-items:center;transition:opacity .45s ease}
+  #preloader.done{opacity:0;visibility:hidden}
+  #preloader svg{width:120px;height:120px;border-radius:16px;box-shadow:0 10px 30px rgba(16,34,62,.18)}
+  #taal-splash .l{opacity:0;transform:translateY(12px);transform-box:fill-box;transform-origin:center;animation:ltrIn .5s ease forwards}
+  #taal-splash .l1{animation-delay:.15s}
+  #taal-splash .l2{animation-delay:.33s}
+  #taal-splash .l3{animation-delay:.51s}
+  #taal-splash .l4{animation-delay:.69s}
+  #taal-splash .ul{transform:scaleX(0);transform-box:fill-box;transform-origin:left center;animation:ulIn .55s ease forwards;animation-delay:.95s}
+  @keyframes ltrIn{to{opacity:1;transform:translateY(0)}}
+  @keyframes ulIn{to{transform:scaleX(1)}}
+  @media (prefers-reduced-motion:reduce){ #taal-splash .l{opacity:1;transform:none} #taal-splash .ul{transform:none} }
 </style>
 </head>
 <body>
+<!-- TAAL splash (pure inline SVG; no image file needed). Must be the first element in <body>. -->
+<div id="preloader" aria-hidden="true">
+  <svg id="taal-splash" viewBox="0 0 192 192" width="120" height="120" role="img" aria-label="TAAL">
+    <rect width="192" height="192" rx="22" fill="#123068"/>
+    <g fill="#fff" font-family="Poppins, Arial, sans-serif" font-weight="700" font-size="50" text-anchor="middle">
+      <text class="l l1" x="47" y="102">T</text>
+      <text class="l l2" x="81" y="102">A</text>
+      <text class="l l3" x="115" y="102">A</text>
+      <text class="l l4" x="149" y="102">L</text>
+    </g>
+    <rect class="ul" x="64" y="120" width="64" height="9" rx="4.5" fill="#17a2b8"/>
+  </svg>
+</div>
+<noscript><style>#preloader{display:none!important}</style></noscript>
 <div id="app"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
@@ -867,7 +898,7 @@ async function renderAYBar(){
   bar.appendChild(el(`<span class="small muted" style="margin-left:6px">${t("View as","Voir en tant que")}</span>`));
   const vsel=el(`<select class="sm" style="width:auto"><option value="">${t("Coordinator (me)","Coordinateur (moi)")}</option></select>`);
   bar.appendChild(vsel);
-  if(VIEW_AS) bar.appendChild(el(`<span class="right small" style="color:var(--gold);font-weight:600">${t("Viewing as","Vue en tant que")} ${esc(VIEW_AS.full_name||VIEW_AS.email||t("professor","professeur"))}</span>`));
+  if(VIEW_AS) bar.appendChild(el(`<span class="right small" style="color:var(--teal);font-weight:600">${t("Viewing as","Vue en tant que")} ${esc(VIEW_AS.full_name||VIEW_AS.email||t("professor","professeur"))}</span>`));
   else bar.appendChild(el(`<span class="right small muted">${t("applies to new sessions &amp; the roster you manage","s’applique aux nouvelles séances et à la liste que vous gérez")}</span>`));
   const { data:profs } = await sb.from("profiles").select("id,full_name,email,role").neq("id",ME.id).in("role",["teacher","coordinator"]).order("full_name");
   vsel.innerHTML=`<option value="">${t("Coordinator (me)","Coordinateur (moi)")}</option>`+(profs||[]).map(p=>`<option value="${p.id}" ${VIEW_AS&&VIEW_AS.id===p.id?"selected":""}>${esc(p.full_name||p.email)}</option>`).join("");
@@ -3075,6 +3106,20 @@ async function viewMessages(v){
 document.documentElement.lang = LANG;
 if("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catch(()=>{}); }
 boot();
+</script>
+<!-- TAAL splash hide logic (MIN = minimum visible time; 4500ms hard fallback) -->
+<script>
+(function(){
+  var pre = document.getElementById('preloader');
+  if (pre && !document.documentElement.classList.contains('nosplash')) {
+    var t0 = Date.now(), MIN = 1700, done = false;
+    var hide = function(){ if (done) return; done = true; pre.classList.add('done'); setTimeout(function(){ pre.style.display = 'none'; }, 500); };
+    var finish = function(){ setTimeout(hide, Math.max(0, MIN - (Date.now() - t0))); };
+    if (document.readyState === 'complete') { finish(); }
+    else { window.addEventListener('load', finish); }
+    setTimeout(hide, 4500);
+  }
+})();
 </script>
 </body>
 </html>
